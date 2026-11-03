@@ -4,3 +4,4 @@
 .wrangler
 .env
 .dev.vars
+.impeccable/config.local.json
