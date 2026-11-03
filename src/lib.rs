@@ -94,6 +94,17 @@ fn check_auth(req: &Request, env: &Env) -> bool {
         }
     }
 
+    if let Ok(Some(cookie_val)) = req.headers().get("Cookie") {
+        for cookie in cookie_val.split(';') {
+            let mut parts = cookie.trim().splitn(2, '=');
+            if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
+                if k == "admin_token" && v == expected {
+                    return true;
+                }
+            }
+        }
+    }
+
     if let Ok(url) = req.url() {
         for (k, v) in url.query_pairs() {
             if k == "token" && v == expected {
@@ -633,6 +644,9 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
         .patch_async("/api/links/:slug", |req, ctx| async move {
             handle_update_link(req, ctx).await
         })
+        .delete_async("/api/links/:slug", |req, ctx| async move {
+            handle_delete_link(req, ctx).await
+        })
         .get_async("/:slug", |req, ctx| async move {
             handle_redirect_and_tracking(req, ctx).await
         })
@@ -958,6 +972,56 @@ async fn handle_update_link(mut req: Request, ctx: RouteContext<Context>) -> Res
     }
 }
 
+async fn handle_delete_link(req: Request, ctx: RouteContext<Context>) -> Result<Response> {
+    if !check_auth(&req, &ctx.env) {
+        return Ok(Response::from_json(&ApiResponse::<()> {
+            success: false,
+            data: None,
+            error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou manquant.".into()),
+        })?
+        .with_status(401));
+    }
+
+    let slug = match ctx.param("slug") {
+        Some(s) => s.to_string(),
+        None => return Response::error("Slug manquant", 400),
+    };
+
+    let db = ctx.env.d1("DB")?;
+
+    let existing: Option<LinkRecord> = db
+        .prepare("SELECT slug, target_url, label, created_at FROM links WHERE slug = ? LIMIT 1;")
+        .bind(&[slug.clone().into()])?
+        .first(None)
+        .await?;
+
+    if existing.is_none() {
+        return Ok(Response::from_json(&ApiResponse::<()> {
+            success: false,
+            data: None,
+            error: Some(format!("Lien introuvable pour le slug '{}'", slug)),
+        })?
+        .with_status(404));
+    }
+
+    let delete_clicks_stmt = db
+        .prepare("DELETE FROM clicks WHERE slug = ?;")
+        .bind(&[slug.clone().into()])?;
+    let delete_link_stmt = db
+        .prepare("DELETE FROM links WHERE slug = ?;")
+        .bind(&[slug.clone().into()])?;
+
+    db.batch(vec![delete_clicks_stmt, delete_link_stmt]).await?;
+
+    Response::from_json(&ApiResponse {
+        success: true,
+        data: Some(serde_json::json!({
+            "deleted": slug,
+        })),
+        error: None,
+    })
+}
+
 #[event(scheduled)]
 async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     match env.d1("DB") {
@@ -986,32 +1050,46 @@ fn serve_admin_login_page() -> Result<Response> {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Administration — Connexion</title>
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #0f172a; color: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
-        .card { background: #1e293b; border: 1px solid #334155; padding: 2rem; border-radius: 12px; width: 100%; max-width: 400px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); }
-        h1 { font-size: 1.4rem; margin-top: 0; color: #38bdf8; text-align: center; }
-        p { font-size: 0.9rem; color: #94a3b8; text-align: center; }
-        input[type="password"] { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; margin: 1rem 0; font-size: 1rem; }
-        button { width: 100%; padding: 10px; background: #0284c7; color: white; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; transition: background 0.2s; font-size: 1rem; }
-        button:hover { background: #0369a1; }
-        .hint { font-size: 0.78rem; color: #64748b; margin-top: 1rem; text-align: center; }
+        :root {
+            --bg: #0f172a;
+            --surface: #1e293b;
+            --border: #334155;
+            --primary: #38bdf8;
+            --primary-dark: #0369a1;
+            --muted: #94a3b8;
+        }
+        * { box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: var(--bg); color: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 1.5rem; }
+        .card { background: var(--surface); border: 1px solid var(--border); padding: 2rem; border-radius: 12px; width: 100%; max-width: 400px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); }
+        h1 { font-size: 1.4rem; margin-top: 0; color: var(--primary); text-align: center; }
+        p { font-size: 0.9rem; color: var(--muted); text-align: center; }
+        label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.4rem; }
+        input[type="password"] { width: 100%; padding: 10px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; margin-bottom: 1.25rem; font-size: 1rem; }
+        input:focus-visible, button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+        button { width: 100%; padding: 10px; background: var(--primary-dark); color: white; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; transition: background 0.2s; font-size: 1rem; }
+        button:hover { background: #0284c7; }
+        .hint { font-size: 0.8rem; color: var(--muted); margin-top: 1.25rem; text-align: center; }
     </style>
 </head>
 <body>
-    <div class="card">
+    <main class="card">
         <h1>🔐 Accès Administration</h1>
         <p>Veuillez saisir votre jeton <code>ADMIN_TOKEN</code> pour accéder au tableau de bord.</p>
         <form onsubmit="handleLogin(event)">
-            <input type="password" id="token" placeholder="Jeton d'administration..." required />
+            <label for="token">Jeton d'administration</label>
+            <input type="password" id="token" placeholder="Jeton d'administration..." required autofocus />
             <button type="submit">Se connecter</button>
         </form>
         <div class="hint">Jeton par défaut de test : <code>dev-test-token</code></div>
-    </div>
+    </main>
     <script>
         function handleLogin(e) {
             e.preventDefault();
             const token = document.getElementById('token').value.trim();
             if (token) {
-                window.location.href = '/admin?token=' + encodeURIComponent(token);
+                sessionStorage.setItem('admin_token', token);
+                document.cookie = "admin_token=" + encodeURIComponent(token) + "; path=/; SameSite=Strict";
+                window.location.href = '/admin';
             }
         }
     </script>
@@ -1040,10 +1118,11 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
             --text: #f8fafc;
             --muted: #94a3b8;
             --primary: #38bdf8;
-            --primary-dark: #0284c7;
+            --primary-dark: #0369a1;
             --success: #34d399;
             --warning: #fbbf24;
-            --danger: #f87171;
+            --danger: #ef4444;
+            --danger-dark: #dc2626;
         }}
         * {{ box-sizing: border-box; margin: 0; padding: 0; }}
         body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 1.5rem; }}
@@ -1059,13 +1138,15 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
         .form-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; align-items: end; }}
         label {{ display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 0.35rem; font-weight: 500; }}
         input, select {{ width: 100%; padding: 9px 12px; background: #0f172a; border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.9rem; }}
-        input:focus {{ outline: none; border-color: var(--primary); }}
+        button:focus-visible, a.btn:focus-visible, a.btn-primary:focus-visible, input:focus-visible, select:focus-visible {{ outline: 2px solid var(--primary); outline-offset: 2px; }}
         button, a.btn {{ padding: 9px 16px; background: var(--primary-dark); color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; transition: 0.15s; font-size: 0.9rem; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; box-sizing: border-box; vertical-align: middle; }}
-        button:hover, a.btn:hover {{ background: #0369a1; color: #fff; text-decoration: none; }}
-        button.btn-primary, a.btn-primary {{ background: #0284c7; color: #ffffff; border: 1px solid #38bdf8; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }}
-        button.btn-primary:hover, a.btn-primary:hover {{ background: #0369a1; border-color: #7dd3fc; }}
+        button:hover, a.btn:hover {{ background: #0284c7; color: #fff; text-decoration: none; }}
+        button.btn-primary, a.btn-primary {{ background: var(--primary-dark); color: #ffffff; border: 1px solid var(--primary); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }}
+        button.btn-primary:hover, a.btn-primary:hover {{ background: #0284c7; border-color: #7dd3fc; }}
         button.btn-secondary, a.btn-secondary {{ background: #334155; color: #fff; border: 1px solid var(--border); }}
         button.btn-secondary:hover, a.btn-secondary:hover {{ background: #475569; color: #fff; }}
+        button.btn-danger, a.btn-danger {{ background: var(--danger-dark); color: #fff; border: 1px solid var(--danger); }}
+        button.btn-danger:hover, a.btn-danger:hover {{ background: #b91c1c; border-color: #f87171; }}
         button.btn-sm, a.btn-sm {{ padding: 5px 12px; font-size: 0.82rem; }}
         table {{ width: 100%; border-collapse: collapse; margin-top: 0.5rem; }}
         th, td {{ padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--border); font-size: 0.88rem; }}
@@ -1082,9 +1163,12 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
         .modal-close:hover {{ color: #fff; }}
         .qr-box {{ display: flex; flex-direction: column; align-items: center; gap: 1rem; padding: 1.5rem 0; }}
         .qr-svg {{ background: #ffffff; padding: 1rem; border-radius: 8px; width: 220px; height: 220px; }}
-        .toast {{ position: fixed; bottom: 20px; right: 20px; background: #0284c7; color: white; padding: 10px 18px; border-radius: 6px; font-weight: 500; font-size: 0.88rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.3); opacity: 0; transform: translateY(10px); transition: 0.25s; pointer-events: none; }}
+        .toast {{ position: fixed; bottom: 20px; right: 20px; background: var(--primary-dark); color: white; padding: 10px 18px; border-radius: 6px; font-weight: 500; font-size: 0.88rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.3); opacity: 0; transform: translateY(10px); transition: 0.25s; pointer-events: none; z-index: 100; }}
         .toast.show {{ opacity: 1; transform: translateY(0); }}
-        .table-container {{ overflow-x: auto; }}
+        .toast.toast-error {{ background: var(--danger-dark); }}
+        .toast.toast-success {{ background: #16a34a; }}
+        .table-container {{ overflow-x: auto; border-radius: 6px; }}
+        .table-container:focus-visible {{ outline: 2px solid var(--primary); outline-offset: 2px; }}
         .truncate-hash {{ font-family: monospace; font-size: 0.78rem; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
     </style>
 </head>
@@ -1136,7 +1220,7 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
                     <input type="url" id="newTarget" placeholder="Laisser vide pour l'URL cible par défaut" />
                 </div>
                 <div>
-                    <button type="submit" style="width: 100%;">Générer le lien</button>
+                    <button type="submit" class="btn-primary" style="width: 100%;">Générer le lien</button>
                 </div>
             </form>
         </div>
@@ -1157,7 +1241,7 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
                 <button type="button" class="btn-secondary btn-sm" onclick="clearSearch()">Effacer le filtre</button>
             </div>
 
-            <div class="table-container">
+            <div class="table-container" tabindex="0" role="region" aria-label="Tableau des liens et télémétrie">
                 <table>
                     <thead>
                         <tr>
@@ -1180,47 +1264,75 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
     </div>
 
     <!-- Modal QR Code -->
-    <div id="qrModal" class="modal">
+    <div id="qrModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
         <div class="modal-content" style="max-width: 440px;">
             <div class="modal-header">
                 <h3 id="qrModalTitle" style="color: var(--primary);">QR Code Vectoriel (.SVG)</h3>
-                <button class="modal-close" onclick="closeQrModal()">&times;</button>
+                <button class="modal-close" onclick="closeQrModal()" aria-label="Fermer la boîte de dialogue QR Code">&times;</button>
             </div>
             <div class="qr-box">
                 <div id="qrSvgContainer" class="qr-svg"></div>
                 <p style="font-size: 0.8rem; color: var(--muted); text-align: center;">Format SVG vectoriel optimisé pour impression, CV et Microsoft Word.</p>
                 <div style="display: flex; gap: 0.5rem; width: 100%;">
-                    <a id="qrDownloadBtn" class="button" style="flex: 1; text-align: center; padding: 9px; background: var(--primary-dark); color: white; border-radius: 6px; text-decoration: none; font-weight: 600; display: inline-block;">Télécharger le .SVG</a>
-                    <button class="btn-secondary" style="flex: 1;" onclick="closeQrModal()">Fermer</button>
+                    <a id="qrDownloadBtn" class="btn" style="flex: 1; text-align: center; justify-content: center;">Télécharger le .SVG</a>
+                    <button class="btn-secondary" style="flex: 1; justify-content: center;" onclick="closeQrModal()">Fermer</button>
                 </div>
             </div>
         </div>
     </div>
 
-    <div id="toast" class="toast">Action effectuée avec succès</div>
+    <!-- Modal Suppression de lien -->
+    <div id="deleteModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+        <div class="modal-content" style="max-width: 480px;">
+            <div class="modal-header">
+                <h3 id="deleteModalTitle" style="color: var(--danger);">🗑️ Supprimer le lien court</h3>
+                <button class="modal-close" onclick="closeDeleteModal()" aria-label="Fermer la boîte de dialogue de suppression">&times;</button>
+            </div>
+            <p style="margin: 1rem 0; color: #e2e8f0;">Êtes-vous sûr de vouloir supprimer définitivement le lien court <strong id="deleteSlugDisplay" style="color: var(--primary);"></strong> ?</p>
+            <p style="font-size: 0.82rem; color: var(--muted); margin-bottom: 1.5rem;">Cette action supprimera également tous les clics et métriques de télémétrie associés. Cette action est irréversible.</p>
+            <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
+                <button type="button" class="btn-secondary" onclick="closeDeleteModal()">Annuler</button>
+                <button type="button" id="confirmDeleteBtn" class="btn-danger" onclick="executeDelete()">Supprimer définitivement</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite">Action effectuée avec succès</div>
 
     <script>
         const ORIGIN = "{origin}";
         function getToken() {{
             const urlParams = new URLSearchParams(window.location.search);
-            return urlParams.get('token') || sessionStorage.getItem('shrt_token') || 'dev-test-token';
+            const paramToken = urlParams.get('token');
+            if (paramToken) {{
+                sessionStorage.setItem('admin_token', paramToken);
+                document.cookie = 'admin_token=' + encodeURIComponent(paramToken) + '; path=/; SameSite=Strict';
+                window.history.replaceState(null, '', window.location.pathname);
+                return paramToken;
+            }}
+            return sessionStorage.getItem('admin_token') || 'dev-test-token';
         }}
 
-        function showToast(msg) {{
+        let toastTimeout = null;
+        function showToast(msg, type = 'info') {{
             const t = document.getElementById('toast');
             t.innerText = msg;
-            t.classList.add('show');
-            setTimeout(() => t.classList.remove('show'), 2800);
+            t.className = 'toast show' + (type === 'error' ? ' toast-error' : type === 'success' ? ' toast-success' : '');
+            if (toastTimeout) clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {{
+                t.classList.remove('show');
+            }}, 3200);
         }}
 
         function copyToClipboard(text) {{
             navigator.clipboard.writeText(text).then(() => {{
-                showToast('Lien copié dans le presse-papier !');
+                showToast('Lien copié dans le presse-papier !', 'success');
             }});
         }}
 
         function logout() {{
-            sessionStorage.removeItem('shrt_token');
+            sessionStorage.removeItem('admin_token');
+            document.cookie = 'admin_token=; path=/; max-age=0';
             window.location.href = '/admin';
         }}
 
@@ -1230,8 +1342,8 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
             options.headers['Authorization'] = 'Bearer ' + token;
             const res = await fetch(endpoint, options);
             if (res.status === 401) {{
-                alert('Session expirée ou jeton ADMIN_TOKEN invalide.');
-                logout();
+                showToast('Session expirée ou jeton ADMIN_TOKEN invalide.', 'error');
+                setTimeout(logout, 1500);
                 throw new Error('Unauthorized');
             }}
             return res.json();
@@ -1239,6 +1351,7 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
 
         let allLinks = [];
         let activeDefaultUrl = "{DEFAULT_TARGET_URL}";
+        let slugToDelete = null;
 
         async function loadSettings() {{
             try {{
@@ -1272,9 +1385,9 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
                 if (!res.success) throw new Error(res.error);
                 activeDefaultUrl = res.data.default_target_url;
                 document.getElementById('currentDefaultUrlBadge').innerText = activeDefaultUrl;
-                showToast('URL cible par défaut mise à jour !');
+                showToast('URL cible par défaut mise à jour !', 'success');
             }} catch (err) {{
-                alert('Erreur lors de la sauvegarde : ' + err.message);
+                showToast('Erreur lors de la sauvegarde : ' + err.message, 'error');
             }} finally {{
                 btn.disabled = false;
                 btn.innerText = 'Enregistrer';
@@ -1293,7 +1406,7 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
 
             tbody.innerHTML = links.map(l => {{
                 const fullUrl = ORIGIN + '/' + l.slug;
-                const detailsUrl = '/admin/details/' + encodeURIComponent(l.slug) + '?token=' + encodeURIComponent(getToken());
+                const detailsUrl = '/admin/details/' + encodeURIComponent(l.slug);
                 return `<tr>
                     <td><strong>${{escapeHtml(l.slug)}}</strong></td>
                     <td>
@@ -1306,8 +1419,9 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
                     <td><span class="badge badge-bot">🤖 ${{l.bot_clicks}}</span></td>
                     <td style="color: var(--muted); font-size: 0.8rem;">${{l.created_at.replace('T', ' ').replace('Z', '')}}</td>
                     <td class="actions-cell">
-                        <button type="button" class="btn-primary btn-sm" onclick="window.open('${{detailsUrl}}', '_blank')" title="Ouvrir les détails et la télémétrie dans un nouvel onglet">📊 Détails (${{l.total_clicks}}) ↗</button>
+                        <a href="${{detailsUrl}}" target="_blank" class="btn-primary btn-sm" title="Ouvrir les détails et la télémétrie dans un nouvel onglet">📊 Détails (${{l.total_clicks}}) ↗</a>
                         <button type="button" class="btn-secondary btn-sm" onclick="showQrModal('${{escapeHtml(l.slug)}}')">QR Code</button>
+                        <button type="button" class="btn-danger btn-sm" onclick="promptDeleteLink('${{escapeHtml(l.slug)}}')" title="Supprimer définitivement ce lien">🗑️</button>
                     </td>
                 </tr>`;
             }}).join('');
@@ -1358,9 +1472,9 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
                 if (!res.success) throw new Error(res.error);
                 const slug = res.data.slug;
                 document.getElementById('newSlug').value = slug;
-                showToast('Slug unique généré : ' + slug);
+                showToast('Slug unique généré : ' + slug, 'success');
             }} catch (err) {{
-                alert('Erreur lors de la génération du slug : ' + err.message);
+                showToast('Erreur lors de la génération du slug : ' + err.message, 'error');
             }} finally {{
                 if (btn) btn.innerText = originalText;
             }}
@@ -1380,13 +1494,13 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
                     body: JSON.stringify({{ slug, label, target_url }})
                 }});
                 if (!res.success) throw new Error(res.error);
-                showToast('Lien /' + slug + ' créé avec succès !');
+                showToast('Lien /' + slug + ' créé avec succès !', 'success');
                 document.getElementById('newSlug').value = '';
                 document.getElementById('newLabel').value = '';
                 document.getElementById('newTarget').value = '';
                 loadLinks();
             }} catch (err) {{
-                alert('Erreur lors de la création : ' + err.message);
+                showToast('Erreur lors de la création : ' + err.message, 'error');
             }}
         }}
 
@@ -1405,7 +1519,7 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
                 dlBtn.href = URL.createObjectURL(blob);
                 dlBtn.download = slug + '-qr.svg';
             }} catch (err) {{
-                container.innerHTML = '<div style="color: red;">Erreur de chargement</div>';
+                container.innerHTML = '<div style="color: var(--danger);">Erreur de chargement</div>';
             }}
         }}
 
@@ -1413,14 +1527,60 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
             document.getElementById('qrModal').classList.remove('active');
         }}
 
+        function promptDeleteLink(slug) {{
+            slugToDelete = slug;
+            document.getElementById('deleteSlugDisplay').innerText = '/' + slug;
+            document.getElementById('deleteModal').classList.add('active');
+        }}
+
+        function closeDeleteModal() {{
+            document.getElementById('deleteModal').classList.remove('active');
+            slugToDelete = null;
+        }}
+
+        async function executeDelete() {{
+            if (!slugToDelete) return;
+            const btn = document.getElementById('confirmDeleteBtn');
+            btn.disabled = true;
+            btn.innerText = 'Suppression...';
+            try {{
+                const res = await apiFetch('/api/links/' + encodeURIComponent(slugToDelete), {{
+                    method: 'DELETE'
+                }});
+                if (!res.success) throw new Error(res.error || 'Erreur inconnue');
+                showToast('Lien /' + slugToDelete + ' supprimé avec succès.', 'success');
+                closeDeleteModal();
+                loadLinks();
+            }} catch (err) {{
+                showToast('Erreur lors de la suppression : ' + err.message, 'error');
+            }} finally {{
+                btn.disabled = false;
+                btn.innerText = 'Supprimer définitivement';
+            }}
+        }}
+
         function escapeHtml(str) {{
             if (!str) return '';
             return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         }}
 
+        // Dismiss modals on Escape key or outside click
+        document.addEventListener('keydown', (e) => {{
+            if (e.key === 'Escape') {{
+                closeQrModal();
+                closeDeleteModal();
+            }}
+        }});
+
+        window.addEventListener('click', (e) => {{
+            if (e.target.classList.contains('modal')) {{
+                closeQrModal();
+                closeDeleteModal();
+            }}
+        }});
+
         // Initialisation
-        const token = getToken();
-        if (token) sessionStorage.setItem('shrt_token', token);
+        getToken();
         loadSettings();
         loadLinks();
     </script>
@@ -1452,10 +1612,11 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
             --text: #f8fafc;
             --muted: #94a3b8;
             --primary: #38bdf8;
-            --primary-dark: #0284c7;
+            --primary-dark: #0369a1;
             --success: #34d399;
             --warning: #fbbf24;
-            --danger: #f87171;
+            --danger: #ef4444;
+            --danger-dark: #dc2626;
         }}
         * {{ box-sizing: border-box; margin: 0; padding: 0; }}
         body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 1.5rem; }}
@@ -1469,23 +1630,37 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
         .card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 1.5rem; margin-bottom: 2rem; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2); }}
         .card-title {{ font-size: 1.1rem; font-weight: 600; margin-bottom: 1rem; color: #e2e8f0; }}
         .stats-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem; }}
+        @media (max-width: 640px) {{
+            .stat-card[style*="span 2"] {{
+                grid-column: span 1 !important;
+            }}
+            .stats-grid {{
+                grid-template-columns: 1fr;
+            }}
+        }}
         .stat-card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 1.25rem; display: flex; flex-direction: column; gap: 0.5rem; }}
         .stat-val {{ font-size: 1.8rem; font-weight: 700; color: #fff; }}
         .stat-lbl {{ font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }}
         input {{ width: 100%; padding: 9px 12px; background: #0f172a; border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.9rem; }}
+        button:focus-visible, a.button:focus-visible, a.btn:focus-visible, input:focus-visible {{ outline: 2px solid var(--primary); outline-offset: 2px; }}
         button, a.button {{ padding: 9px 16px; background: var(--primary-dark); color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; transition: 0.15s; font-size: 0.9rem; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }}
-        button:hover, a.button:hover {{ background: #0369a1; }}
+        button:hover, a.button:hover {{ background: #0284c7; }}
         button.btn-secondary, a.btn-secondary {{ background: #334155; color: #fff; }}
         button.btn-secondary:hover, a.btn-secondary:hover {{ background: #475569; }}
+        button.btn-danger, a.btn-danger {{ background: var(--danger-dark); color: #fff; border: 1px solid var(--danger); }}
+        button.btn-danger:hover, a.btn-danger:hover {{ background: #b91c1c; border-color: #f87171; }}
         button.btn-sm, a.btn-sm {{ padding: 4px 10px; font-size: 0.8rem; }}
         table {{ width: 100%; border-collapse: collapse; margin-top: 0.5rem; }}
         th, td {{ padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--border); font-size: 0.88rem; }}
         th {{ color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.05em; }}
         tbody tr:hover {{ background: var(--surface-hover); }}
-        .table-container {{ overflow-x: auto; }}
+        .table-container {{ overflow-x: auto; border-radius: 6px; }}
+        .table-container:focus-visible {{ outline: 2px solid var(--primary); outline-offset: 2px; }}
         .truncate-hash {{ font-family: monospace; font-size: 0.78rem; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
-        .toast {{ position: fixed; bottom: 20px; right: 20px; background: #0284c7; color: white; padding: 10px 18px; border-radius: 6px; font-weight: 500; font-size: 0.88rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.3); opacity: 0; transform: translateY(10px); transition: 0.25s; pointer-events: none; }}
+        .toast {{ position: fixed; bottom: 20px; right: 20px; background: var(--primary-dark); color: white; padding: 10px 18px; border-radius: 6px; font-weight: 500; font-size: 0.88rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.3); opacity: 0; transform: translateY(10px); transition: 0.25s; pointer-events: none; z-index: 100; }}
         .toast.show {{ opacity: 1; transform: translateY(0); }}
+        .toast.toast-error {{ background: var(--danger-dark); }}
+        .toast.toast-success {{ background: #16a34a; }}
         .modal {{ display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.75); z-index: 50; align-items: center; justify-content: center; padding: 1rem; }}
         .modal.active {{ display: flex; }}
         .modal-content {{ background: var(--surface); border: 1px solid var(--border); border-radius: 12px; max-width: 95vw; width: 520px; padding: 1.5rem; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5); }}
@@ -1510,6 +1685,7 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
                 <button class="btn-secondary btn-sm" onclick="copyShortLink()">📋 Copier lien court</button>
                 <button class="btn-secondary btn-sm" onclick="showQrModal()">QR Code</button>
                 <button class="btn-sm" onclick="openEditModal()">✏️ Modifier l'URL cible</button>
+                <button class="btn-danger btn-sm" onclick="promptDeleteLink()">🗑️ Supprimer</button>
             </div>
         </header>
 
@@ -1546,7 +1722,7 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
                 <span>📈 Télémétrie des 250 derniers clics</span>
                 <button class="btn-secondary btn-sm" onclick="loadData()">↻ Actualiser</button>
             </div>
-            <div class="table-container">
+            <div class="table-container" tabindex="0" role="region" aria-label="Télémétrie des clics">
                 <table>
                     <thead>
                         <tr>
@@ -1572,11 +1748,11 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
     </div>
 
     <!-- Modal Modifier Lien -->
-    <div id="editModal" class="modal">
+    <div id="editModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
         <div class="modal-content">
             <div class="modal-header">
-                <h3 style="color: var(--primary);">✏️ Modifier l'URL cible : /{slug}</h3>
-                <button class="modal-close" onclick="closeEditModal()">&times;</button>
+                <h3 id="editModalTitle" style="color: var(--primary);">✏️ Modifier l'URL cible : /{slug}</h3>
+                <button class="modal-close" onclick="closeEditModal()" aria-label="Fermer la boîte de dialogue de modification">&times;</button>
             </div>
             <form onsubmit="handleUpdateLink(event)">
                 <div style="margin-bottom: 1rem;">
@@ -1596,11 +1772,11 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
     </div>
 
     <!-- Modal QR Code -->
-    <div id="qrModal" class="modal">
+    <div id="qrModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
         <div class="modal-content" style="max-width: 440px;">
             <div class="modal-header">
-                <h3 style="color: var(--primary);">QR Code Vectoriel : /{slug}</h3>
-                <button class="modal-close" onclick="closeQrModal()">&times;</button>
+                <h3 id="qrModalTitle" style="color: var(--primary);">QR Code Vectoriel : /{slug}</h3>
+                <button class="modal-close" onclick="closeQrModal()" aria-label="Fermer la boîte de dialogue QR Code">&times;</button>
             </div>
             <div class="qr-box">
                 <div id="qrSvgContainer" class="qr-svg"></div>
@@ -1613,7 +1789,23 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
         </div>
     </div>
 
-    <div id="toast" class="toast">Action effectuée avec succès</div>
+    <!-- Modal Suppression de lien -->
+    <div id="deleteModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+        <div class="modal-content" style="max-width: 480px;">
+            <div class="modal-header">
+                <h3 id="deleteModalTitle" style="color: var(--danger);">🗑️ Supprimer le lien court</h3>
+                <button class="modal-close" onclick="closeDeleteModal()" aria-label="Fermer la boîte de dialogue de suppression">&times;</button>
+            </div>
+            <p style="margin: 1rem 0; color: #e2e8f0;">Êtes-vous sûr de vouloir supprimer définitivement le lien court <strong style="color: var(--primary);">/{slug}</strong> et l'intégralité de sa télémétrie ?</p>
+            <p style="font-size: 0.82rem; color: var(--muted); margin-bottom: 1.5rem;">Cette action est irréversible et supprimera toutes les données d'analyse associées.</p>
+            <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
+                <button type="button" class="btn-secondary" onclick="closeDeleteModal()">Annuler</button>
+                <button type="button" id="confirmDeleteBtn" class="btn-danger" onclick="executeDelete()">Supprimer définitivement</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite">Action effectuée avec succès</div>
 
     <script>
         const SLUG = "{slug}";
@@ -1621,20 +1813,31 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
 
         function getToken() {{
             const urlParams = new URLSearchParams(window.location.search);
-            return urlParams.get('token') || sessionStorage.getItem('shrt_token') || 'dev-test-token';
+            const paramToken = urlParams.get('token');
+            if (paramToken) {{
+                sessionStorage.setItem('admin_token', paramToken);
+                document.cookie = 'admin_token=' + encodeURIComponent(paramToken) + '; path=/; SameSite=Strict';
+                window.history.replaceState(null, '', window.location.pathname);
+                return paramToken;
+            }}
+            return sessionStorage.getItem('admin_token') || 'dev-test-token';
         }}
 
-        function showToast(msg) {{
+        let toastTimeout = null;
+        function showToast(msg, type = 'info') {{
             const t = document.getElementById('toast');
             t.innerText = msg;
-            t.classList.add('show');
-            setTimeout(() => t.classList.remove('show'), 2800);
+            t.className = 'toast show' + (type === 'error' ? ' toast-error' : type === 'success' ? ' toast-success' : '');
+            if (toastTimeout) clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {{
+                t.classList.remove('show');
+            }}, 3200);
         }}
 
         function copyShortLink() {{
             const fullUrl = ORIGIN + '/' + SLUG;
             navigator.clipboard.writeText(fullUrl).then(() => {{
-                showToast('Lien court copié : ' + fullUrl);
+                showToast('Lien court copié : ' + fullUrl, 'success');
             }});
         }}
 
@@ -1644,8 +1847,8 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
             options.headers['Authorization'] = 'Bearer ' + token;
             const res = await fetch(endpoint, options);
             if (res.status === 401) {{
-                alert('Session expirée ou jeton ADMIN_TOKEN invalide.');
-                window.location.href = '/admin';
+                showToast('Session expirée ou jeton ADMIN_TOKEN invalide.', 'error');
+                setTimeout(() => {{ window.location.href = '/admin'; }}, 1500);
                 throw new Error('Unauthorized');
             }}
             return res.json();
@@ -1654,8 +1857,7 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
         let currentLink = null;
 
         async function loadData() {{
-            const token = getToken();
-            document.getElementById('backBtn').href = '/admin?token=' + encodeURIComponent(token);
+            document.getElementById('backBtn').href = '/admin';
             try {{
                 const [linkRes, statsRes] = await Promise.all([
                     apiFetch('/api/links/' + encodeURIComponent(SLUG)),
@@ -1703,7 +1905,7 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
                     }}).join('');
                 }}
             }} catch (err) {{
-                showToast('Erreur : ' + err.message);
+                showToast('Erreur : ' + err.message, 'error');
             }}
         }}
 
@@ -1732,11 +1934,11 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
                     body: JSON.stringify({{ label, target_url }})
                 }});
                 if (!res.success) throw new Error(res.error);
-                showToast('Lien /' + SLUG + ' mis à jour avec succès !');
+                showToast('Lien /' + SLUG + ' mis à jour avec succès !', 'success');
                 closeEditModal();
                 await loadData();
             }} catch (err) {{
-                alert('Erreur lors de la mise à jour : ' + err.message);
+                showToast('Erreur lors de la mise à jour : ' + err.message, 'error');
             }} finally {{
                 btn.disabled = false;
                 btn.innerText = 'Enregistrer';
@@ -1757,7 +1959,7 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
                 dlBtn.href = URL.createObjectURL(blob);
                 dlBtn.download = SLUG + '-qr.svg';
             }} catch (err) {{
-                container.innerHTML = '<div style="color: red;">Erreur de chargement</div>';
+                container.innerHTML = '<div style="color: var(--danger);">Erreur de chargement</div>';
             }}
         }}
 
@@ -1765,13 +1967,58 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
             document.getElementById('qrModal').classList.remove('active');
         }}
 
+        function promptDeleteLink() {{
+            document.getElementById('deleteModal').classList.add('active');
+        }}
+
+        function closeDeleteModal() {{
+            document.getElementById('deleteModal').classList.remove('active');
+        }}
+
+        async function executeDelete() {{
+            const btn = document.getElementById('confirmDeleteBtn');
+            btn.disabled = true;
+            btn.innerText = 'Suppression...';
+            try {{
+                const res = await apiFetch('/api/links/' + encodeURIComponent(SLUG), {{
+                    method: 'DELETE'
+                }});
+                if (!res.success) throw new Error(res.error || 'Erreur inconnue');
+                showToast('Lien supprimé avec succès. Redirection...', 'success');
+                setTimeout(() => {{
+                    window.location.href = '/admin';
+                }}, 1000);
+            }} catch (err) {{
+                showToast('Erreur lors de la suppression : ' + err.message, 'error');
+                btn.disabled = false;
+                btn.innerText = 'Supprimer définitivement';
+            }}
+        }}
+
         function escapeHtml(str) {{
             if (!str) return '';
             return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         }}
 
-        const token = getToken();
-        if (token) sessionStorage.setItem('shrt_token', token);
+        // Dismiss modals on Escape key or outside click
+        document.addEventListener('keydown', (e) => {{
+            if (e.key === 'Escape') {{
+                closeEditModal();
+                closeQrModal();
+                closeDeleteModal();
+            }}
+        }});
+
+        window.addEventListener('click', (e) => {{
+            if (e.target.classList.contains('modal')) {{
+                closeEditModal();
+                closeQrModal();
+                closeDeleteModal();
+            }}
+        }});
+
+        // Initialisation
+        getToken();
         loadData();
     </script>
 </body>
