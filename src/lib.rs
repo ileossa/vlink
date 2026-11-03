@@ -1067,7 +1067,7 @@ fn serve_admin_login_page() -> Result<Response> {
         input[type="password"] { width: 100%; padding: 10px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; margin-bottom: 1.25rem; font-size: 1rem; }
         input:focus-visible, button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
         button { width: 100%; padding: 10px; background: var(--primary-dark); color: white; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; transition: background 0.2s; font-size: 1rem; }
-        button:hover { background: #0284c7; }
+        button:hover { background: #075985; }
         .hint { font-size: 0.8rem; color: var(--muted); margin-top: 1.25rem; text-align: center; }
     </style>
 </head>
@@ -1080,7 +1080,7 @@ fn serve_admin_login_page() -> Result<Response> {
             <input type="password" id="token" placeholder="Jeton d'administration..." required autofocus />
             <button type="submit">Se connecter</button>
         </form>
-        <div class="hint">Jeton par défaut de test : <code>dev-test-token</code></div>
+        <div class="hint">Jeton de test en environnement local : <code>dev-test-token</code></div>
     </main>
     <script>
         function handleLogin(e) {
@@ -1088,7 +1088,8 @@ fn serve_admin_login_page() -> Result<Response> {
             const token = document.getElementById('token').value.trim();
             if (token) {
                 sessionStorage.setItem('admin_token', token);
-                document.cookie = "admin_token=" + encodeURIComponent(token) + "; path=/; SameSite=Strict";
+                const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
+                document.cookie = "admin_token=" + encodeURIComponent(token) + "; path=/; SameSite=Strict" + secureFlag;
                 window.location.href = '/admin';
             }
         }
@@ -1138,11 +1139,11 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
         .form-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; align-items: end; }}
         label {{ display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 0.35rem; font-weight: 500; }}
         input, select {{ width: 100%; padding: 9px 12px; background: #0f172a; border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.9rem; }}
-        button:focus-visible, a.btn:focus-visible, a.btn-primary:focus-visible, input:focus-visible, select:focus-visible {{ outline: 2px solid var(--primary); outline-offset: 2px; }}
+        button:focus-visible, a.btn:focus-visible, a.btn-primary:focus-visible, input:focus-visible, select:focus-visible, details summary:focus-visible {{ outline: 2px solid var(--primary); outline-offset: 2px; }}
         button, a.btn {{ padding: 9px 16px; background: var(--primary-dark); color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; transition: 0.15s; font-size: 0.9rem; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; box-sizing: border-box; vertical-align: middle; }}
-        button:hover, a.btn:hover {{ background: #0284c7; color: #fff; text-decoration: none; }}
+        button:hover, a.btn:hover {{ background: #075985; color: #fff; text-decoration: none; }}
         button.btn-primary, a.btn-primary {{ background: var(--primary-dark); color: #ffffff; border: 1px solid var(--primary); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }}
-        button.btn-primary:hover, a.btn-primary:hover {{ background: #0284c7; border-color: #7dd3fc; }}
+        button.btn-primary:hover, a.btn-primary:hover {{ background: #075985; border-color: #7dd3fc; }}
         button.btn-secondary, a.btn-secondary {{ background: #334155; color: #fff; border: 1px solid var(--border); }}
         button.btn-secondary:hover, a.btn-secondary:hover {{ background: #475569; color: #fff; }}
         button.btn-danger, a.btn-danger {{ background: var(--danger-dark); color: #fff; border: 1px solid var(--danger); }}
@@ -1166,7 +1167,7 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
         .toast {{ position: fixed; bottom: 20px; right: 20px; background: var(--primary-dark); color: white; padding: 10px 18px; border-radius: 6px; font-weight: 500; font-size: 0.88rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.3); opacity: 0; transform: translateY(10px); transition: 0.25s; pointer-events: none; z-index: 100; }}
         .toast.show {{ opacity: 1; transform: translateY(0); }}
         .toast.toast-error {{ background: var(--danger-dark); }}
-        .toast.toast-success {{ background: #16a34a; }}
+        .toast.toast-success {{ background: #15803d; }}
         .table-container {{ overflow-x: auto; border-radius: 6px; }}
         .table-container:focus-visible {{ outline: 2px solid var(--primary); outline-offset: 2px; }}
         .truncate-hash {{ font-family: monospace; font-size: 0.78rem; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
@@ -1181,86 +1182,89 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
             </div>
             <div class="header-actions">
                 <span id="authStatus" class="badge badge-human">✓ Connecté</span>
-                <button class="btn-secondary btn-sm" onclick="logout()">Déconnexion</button>
+                <button class="btn-secondary btn-sm" onclick="logout()" aria-label="Se déconnecter de l'administration">Déconnexion</button>
             </div>
         </header>
 
-        <!-- Configuration générale (URL cible par défaut) -->
-        <div class="card" style="margin-bottom: 1.5rem;">
-            <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
-                <span>⚙️ Configuration générale</span>
-                <span id="currentDefaultUrlBadge" class="badge" style="background: rgba(56, 189, 248, 0.15); color: var(--primary); max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Chargement...</span>
-            </div>
-            <form onsubmit="handleSaveSettings(event)" style="display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap;">
-                <div style="flex: 1; min-width: 280px;">
-                    <label for="defaultTargetInput">URL cible par défaut (Redirection racine <code>/</code> &amp; liens sans cible personnalisée)</label>
-                    <input type="url" id="defaultTargetInput" required placeholder="{DEFAULT_TARGET_URL}" />
-                </div>
-                <button type="submit" id="saveSettingsBtn" class="btn-primary" style="padding: 9px 18px;">Enregistrer</button>
-            </form>
-        </div>
-
-        <!-- Formulaire de création de lien -->
-        <div class="card">
-            <div class="card-title">➕ Créer un nouveau lien court</div>
-            <form onsubmit="handleCreateLink(event)" class="form-grid">
-                <div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
-                        <label for="newSlug" style="margin-bottom: 0;">Slug (court) *</label>
-                        <button type="button" class="btn-secondary btn-sm" onclick="generateRandomSlug(event)" style="padding: 2px 8px; font-size: 0.75rem;" title="Générer un slug aléatoire sans collision">🎲 Aléatoire</button>
+        <main>
+            <!-- Formulaire de création de lien (Position Hero prioritaire) -->
+            <div class="card">
+                <div class="card-title">➕ Créer un nouveau lien court</div>
+                <form id="createLinkForm" onsubmit="handleCreateLink(event)" class="form-grid">
+                    <div>
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
+                            <label for="newSlug" style="margin-bottom: 0;">Slug (court) *</label>
+                            <button type="button" class="btn-secondary btn-sm" onclick="generateRandomSlug(event)" style="padding: 2px 8px; font-size: 0.75rem;" title="Générer un slug aléatoire sans collision">🎲 Aléatoire</button>
+                        </div>
+                        <input type="text" id="newSlug" placeholder="ex: cv, doc ou cliquez sur Aléatoire" required pattern="[A-Za-z0-9_\-]+" />
+                        <small style="color: var(--muted); font-size: 0.76rem; display: block; margin-top: 0.35rem;">Lettres, chiffres, tirets (-) et underscores (_) uniquement.</small>
                     </div>
-                    <input type="text" id="newSlug" placeholder="ex: cv, doc ou cliquez sur Aléatoire" required pattern="[A-Za-z0-9_\-]+" />
-                </div>
-                <div>
-                    <label for="newLabel">Libellé / Contexte *</label>
-                    <input type="text" id="newLabel" placeholder="ex: Mon CV / Portfolio" required />
-                </div>
-                <div>
-                    <label for="newTarget">URL Cible (Optionnel, valeur par défaut sinon)</label>
-                    <input type="url" id="newTarget" placeholder="Laisser vide pour l'URL cible par défaut" />
-                </div>
-                <div>
-                    <button type="submit" class="btn-primary" style="width: 100%;">Générer le lien</button>
-                </div>
-            </form>
-        </div>
+                    <div>
+                        <label for="newLabel">Libellé / Contexte *</label>
+                        <input type="text" id="newLabel" placeholder="ex: Mon CV / Portfolio" required />
+                    </div>
+                    <div>
+                        <label for="newTarget">URL Cible (Optionnel, valeur par défaut sinon)</label>
+                        <input type="url" id="newTarget" placeholder="Laisser vide pour l'URL cible par défaut" />
+                    </div>
+                    <div>
+                        <button type="submit" class="btn-primary" style="width: 100%;">Générer le lien</button>
+                    </div>
+                </form>
+            </div>
 
-        <!-- Liste des liens -->
-        <div class="card">
-            <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
-                <span>📊 Liens actifs & Télémétrie</span>
-                <div style="display: flex; gap: 0.5rem; align-items: center;">
-                    <span id="linksCountBadge" class="badge" style="background: rgba(56, 189, 248, 0.15); color: var(--primary);">0 lien</span>
-                    <button class="btn-secondary btn-sm" onclick="loadLinks()">↻ Actualiser</button>
+            <!-- Liste des liens & Télémétrie -->
+            <div class="card">
+                <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+                    <span>📊 Liens actifs & Télémétrie</span>
+                    <div style="display: flex; gap: 0.5rem; align-items: center;">
+                        <span id="linksCountBadge" class="badge" style="background: rgba(56, 189, 248, 0.15); color: var(--primary);">0 lien</span>
+                        <button class="btn-secondary btn-sm" onclick="loadLinks()" aria-label="Actualiser la liste des liens">↻ Actualiser</button>
+                    </div>
+                </div>
+
+                <!-- Champ de recherche multi-critères avec raccourci '/' -->
+                <div style="display: flex; gap: 0.75rem; margin-bottom: 1rem; align-items: center; flex-wrap: wrap;">
+                    <input type="search" id="searchInput" placeholder="🔍 Filtrer par slug, lien court, libellé ou URL cible... (Raccourci : '/')" oninput="handleSearch()" style="flex: 1; min-width: 260px;" />
+                    <button type="button" class="btn-secondary btn-sm" onclick="clearSearch()" aria-label="Effacer le filtre de recherche">Effacer le filtre</button>
+                </div>
+
+                <div class="table-container" tabindex="0" role="region" aria-label="Tableau des liens et télémétrie">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Slug</th>
+                                <th>Lien Court</th>
+                                <th>Libellé</th>
+                                <th>URL Cible</th>
+                                <th>Humains</th>
+                                <th>Scanners / Bots</th>
+                                <th>Date Création</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="linksTableBody">
+                            <tr><td colspan="8" style="text-align: center; color: var(--muted);">Chargement des liens...</td></tr>
+                        </tbody>
+                    </table>
                 </div>
             </div>
 
-            <!-- Champ de recherche multi-critères -->
-            <div style="display: flex; gap: 0.75rem; margin-bottom: 1rem; align-items: center; flex-wrap: wrap;">
-                <input type="search" id="searchInput" placeholder="🔍 Filtrer par slug, lien court, libellé ou URL cible..." oninput="handleSearch()" style="flex: 1; min-width: 260px;" />
-                <button type="button" class="btn-secondary btn-sm" onclick="clearSearch()">Effacer le filtre</button>
-            </div>
-
-            <div class="table-container" tabindex="0" role="region" aria-label="Tableau des liens et télémétrie">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Slug</th>
-                            <th>Lien Court</th>
-                            <th>Libellé</th>
-                            <th>URL Cible</th>
-                            <th>Humains</th>
-                            <th>Scanners / Bots</th>
-                            <th>Date Création</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody id="linksTableBody">
-                        <tr><td colspan="8" style="text-align: center; color: var(--muted);">Chargement des liens...</td></tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
+            <!-- Configuration générale (URL cible par défaut repliable) -->
+            <details class="card" style="margin-bottom: 2rem;">
+                <summary class="card-title" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; user-select: none;">
+                    <span>⚙️ Configuration générale (Redirection racine &amp; repli)</span>
+                    <span id="currentDefaultUrlBadge" class="badge" style="background: rgba(56, 189, 248, 0.15); color: var(--primary); max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Chargement...</span>
+                </summary>
+                <form id="saveSettingsForm" onsubmit="handleSaveSettings(event)" style="display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; margin-top: 1rem;">
+                    <div style="flex: 1; min-width: 280px;">
+                        <label for="defaultTargetInput">URL cible par défaut (Redirection racine <code>/</code> &amp; liens sans cible personnalisée)</label>
+                        <input type="url" id="defaultTargetInput" required placeholder="{DEFAULT_TARGET_URL}" />
+                    </div>
+                    <button type="submit" id="saveSettingsBtn" class="btn-primary" style="padding: 9px 18px;">Enregistrer</button>
+                </form>
+            </details>
+        </main>
     </div>
 
     <!-- Modal QR Code -->
@@ -1301,16 +1305,30 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
 
     <script>
         const ORIGIN = "{origin}";
+        let lastFocusedElement = null;
+
         function getToken() {{
             const urlParams = new URLSearchParams(window.location.search);
             const paramToken = urlParams.get('token');
+            const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
             if (paramToken) {{
                 sessionStorage.setItem('admin_token', paramToken);
-                document.cookie = 'admin_token=' + encodeURIComponent(paramToken) + '; path=/; SameSite=Strict';
+                document.cookie = 'admin_token=' + encodeURIComponent(paramToken) + '; path=/; SameSite=Strict' + secureFlag;
                 window.history.replaceState(null, '', window.location.pathname);
                 return paramToken;
             }}
-            return sessionStorage.getItem('admin_token') || 'dev-test-token';
+            const sessionToken = sessionStorage.getItem('admin_token');
+            if (sessionToken) return sessionToken;
+
+            // Lecture du cookie pour sessions multi-onglets
+            const match = document.cookie.match(/(?:^|;\s*)admin_token=([^;]+)/);
+            if (match && match[1]) {{
+                const cookieToken = decodeURIComponent(match[1]);
+                sessionStorage.setItem('admin_token', cookieToken);
+                return cookieToken;
+            }}
+
+            return 'dev-test-token';
         }}
 
         let toastTimeout = null;
@@ -1324,9 +1342,9 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
             }}, 3200);
         }}
 
-        function copyToClipboard(text) {{
+        function copyToClipboard(text, slug) {{
             navigator.clipboard.writeText(text).then(() => {{
-                showToast('Lien copié dans le presse-papier !', 'success');
+                showToast(slug ? 'Lien /' + slug + ' copié !' : 'Lien copié dans le presse-papier !', 'success');
             }});
         }}
 
@@ -1400,7 +1418,7 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
             if (countBadge) countBadge.innerText = links.length + (links.length > 1 ? ' liens' : ' lien');
 
             if (!links || links.length === 0) {{
-                tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: var(--muted);">Aucun lien correspondant.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: var(--muted); padding: 2rem;">Aucun lien correspondant.</td></tr>';
                 return;
             }}
 
@@ -1410,8 +1428,8 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
                 return `<tr>
                     <td><strong>${{escapeHtml(l.slug)}}</strong></td>
                     <td>
-                        <a href="${{fullUrl}}" target="_blank" class="link-url">${{escapeHtml(fullUrl)}}</a>
-                        <button class="btn-secondary btn-sm" style="margin-left: 6px;" onclick="copyToClipboard('${{fullUrl}}')">Copier</button>
+                        <a href="${{fullUrl}}" target="_blank" class="link-url" aria-label="Tester le lien court ${{escapeHtml(l.slug)}} dans un nouvel onglet">${{escapeHtml(fullUrl)}}</a>
+                        <button class="btn-secondary btn-sm" style="margin-left: 6px;" onclick="copyToClipboard('${{fullUrl}}', '${{escapeHtml(l.slug)}}')" aria-label="Copier le lien court ${{escapeHtml(l.slug)}}">Copier</button>
                     </td>
                     <td>${{escapeHtml(l.label)}}</td>
                     <td class="target-url" title="${{escapeHtml(l.target_url)}}">${{escapeHtml(l.target_url)}}</td>
@@ -1419,9 +1437,9 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
                     <td><span class="badge badge-bot">🤖 ${{l.bot_clicks}}</span></td>
                     <td style="color: var(--muted); font-size: 0.8rem;">${{l.created_at.replace('T', ' ').replace('Z', '')}}</td>
                     <td class="actions-cell">
-                        <a href="${{detailsUrl}}" target="_blank" class="btn-primary btn-sm" title="Ouvrir les détails et la télémétrie dans un nouvel onglet">📊 Détails (${{l.total_clicks}}) ↗</a>
-                        <button type="button" class="btn-secondary btn-sm" onclick="showQrModal('${{escapeHtml(l.slug)}}')">QR Code</button>
-                        <button type="button" class="btn-danger btn-sm" onclick="promptDeleteLink('${{escapeHtml(l.slug)}}')" title="Supprimer définitivement ce lien">🗑️</button>
+                        <a href="${{detailsUrl}}" class="btn-primary btn-sm" aria-label="Consulter les détails et la télémétrie du lien ${{escapeHtml(l.slug)}}">📊 Détails (${{l.total_clicks}})</a>
+                        <button type="button" class="btn-secondary btn-sm" onclick="showQrModal('${{escapeHtml(l.slug)}}')" aria-label="Afficher le QR code pour le lien ${{escapeHtml(l.slug)}}">QR Code</button>
+                        <button type="button" class="btn-danger btn-sm" onclick="promptDeleteLink('${{escapeHtml(l.slug)}}')" title="Supprimer définitivement ce lien" aria-label="Supprimer le lien ${{escapeHtml(l.slug)}}">🗑️</button>
                     </td>
                 </tr>`;
             }}).join('');
@@ -1435,7 +1453,7 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
                 allLinks = res.data || [];
                 handleSearch();
             }} catch (err) {{
-                tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--danger);">Erreur : ${{err.message}}</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--danger); padding: 1.5rem;">Erreur : ${{err.message}}</td></tr>`;
             }}
         }}
 
@@ -1458,7 +1476,10 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
 
         function clearSearch() {{
             const searchInput = document.getElementById('searchInput');
-            if (searchInput) searchInput.value = '';
+            if (searchInput) {{
+                searchInput.value = '';
+                searchInput.focus();
+            }}
             renderLinks(allLinks);
         }}
 
@@ -1505,6 +1526,7 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
         }}
 
         async function showQrModal(slug) {{
+            lastFocusedElement = document.activeElement;
             document.getElementById('qrModalTitle').innerText = 'QR Code : /' + slug;
             const container = document.getElementById('qrSvgContainer');
             container.innerHTML = '<div style="text-align: center; color: #64748b; padding-top: 80px;">Chargement du QR code...</div>';
@@ -1518,6 +1540,7 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
                 const dlBtn = document.getElementById('qrDownloadBtn');
                 dlBtn.href = URL.createObjectURL(blob);
                 dlBtn.download = slug + '-qr.svg';
+                dlBtn.focus();
             }} catch (err) {{
                 container.innerHTML = '<div style="color: var(--danger);">Erreur de chargement</div>';
             }}
@@ -1525,17 +1548,27 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
 
         function closeQrModal() {{
             document.getElementById('qrModal').classList.remove('active');
+            if (lastFocusedElement) {{
+                lastFocusedElement.focus();
+                lastFocusedElement = null;
+            }}
         }}
 
         function promptDeleteLink(slug) {{
+            lastFocusedElement = document.activeElement;
             slugToDelete = slug;
             document.getElementById('deleteSlugDisplay').innerText = '/' + slug;
             document.getElementById('deleteModal').classList.add('active');
+            document.getElementById('confirmDeleteBtn').focus();
         }}
 
         function closeDeleteModal() {{
             document.getElementById('deleteModal').classList.remove('active');
             slugToDelete = null;
+            if (lastFocusedElement) {{
+                lastFocusedElement.focus();
+                lastFocusedElement = null;
+            }}
         }}
 
         async function executeDelete() {{
@@ -1564,11 +1597,28 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
             return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         }}
 
-        // Dismiss modals on Escape key or outside click
+        // Raccourcis clavier globaux ('/' pour recherche, 'Échap' pour réinitialiser / fermer, 'Cmd/Ctrl+Entrée' pour soumettre)
         document.addEventListener('keydown', (e) => {{
             if (e.key === 'Escape') {{
+                const search = document.getElementById('searchInput');
+                if (document.activeElement === search && search.value) {{
+                    clearSearch();
+                    return;
+                }}
                 closeQrModal();
                 closeDeleteModal();
+            }} else if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {{
+                e.preventDefault();
+                const search = document.getElementById('searchInput');
+                if (search) {{
+                    search.focus();
+                    search.select();
+                }}
+            }} else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {{
+                if (document.activeElement && document.activeElement.form) {{
+                    e.preventDefault();
+                    document.activeElement.form.requestSubmit();
+                }}
             }}
         }});
 
@@ -1602,7 +1652,7 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>/{slug}</title>
+    <title>/{slug} — Télémétrie &amp; Statistiques VLink</title>
     <style>
         :root {{
             --bg: #0b1120;
@@ -1642,25 +1692,28 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
         .stat-val {{ font-size: 1.8rem; font-weight: 700; color: #fff; }}
         .stat-lbl {{ font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }}
         input {{ width: 100%; padding: 9px 12px; background: #0f172a; border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.9rem; }}
-        button:focus-visible, a.button:focus-visible, a.btn:focus-visible, input:focus-visible {{ outline: 2px solid var(--primary); outline-offset: 2px; }}
-        button, a.button {{ padding: 9px 16px; background: var(--primary-dark); color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; transition: 0.15s; font-size: 0.9rem; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }}
-        button:hover, a.button:hover {{ background: #0284c7; }}
-        button.btn-secondary, a.btn-secondary {{ background: #334155; color: #fff; }}
-        button.btn-secondary:hover, a.btn-secondary:hover {{ background: #475569; }}
+        button:focus-visible, a:focus-visible, input:focus-visible {{ outline: 2px solid var(--primary); outline-offset: 2px; }}
+        button, a.btn, a.btn-secondary, a.btn-danger {{ padding: 9px 16px; background: var(--primary-dark); color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; transition: 0.15s; font-size: 0.9rem; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; box-sizing: border-box; vertical-align: middle; }}
+        button:hover, a.btn:hover {{ background: #075985; color: #fff; }}
+        button.btn-secondary, a.btn-secondary {{ background: #334155; color: #fff; border: 1px solid var(--border); }}
+        button.btn-secondary:hover, a.btn-secondary:hover {{ background: #475569; color: #fff; }}
         button.btn-danger, a.btn-danger {{ background: var(--danger-dark); color: #fff; border: 1px solid var(--danger); }}
         button.btn-danger:hover, a.btn-danger:hover {{ background: #b91c1c; border-color: #f87171; }}
-        button.btn-sm, a.btn-sm {{ padding: 4px 10px; font-size: 0.8rem; }}
+        button.btn-sm, a.btn-sm {{ padding: 5px 12px; font-size: 0.82rem; }}
         table {{ width: 100%; border-collapse: collapse; margin-top: 0.5rem; }}
         th, td {{ padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--border); font-size: 0.88rem; }}
         th {{ color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.05em; }}
         tbody tr:hover {{ background: var(--surface-hover); }}
         .table-container {{ overflow-x: auto; border-radius: 6px; }}
         .table-container:focus-visible {{ outline: 2px solid var(--primary); outline-offset: 2px; }}
-        .truncate-hash {{ font-family: monospace; font-size: 0.78rem; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+        .drawer-row {{ background: #0c1527; border-bottom: 1px solid var(--border); }}
+        .drawer-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; padding: 1rem 1.25rem; font-size: 0.82rem; }}
+        .drawer-item label {{ font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; display: block; margin-bottom: 0.2rem; }}
+        .drawer-item code {{ font-family: monospace; font-size: 0.78rem; word-break: break-all; color: #e2e8f0; }}
         .toast {{ position: fixed; bottom: 20px; right: 20px; background: var(--primary-dark); color: white; padding: 10px 18px; border-radius: 6px; font-weight: 500; font-size: 0.88rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.3); opacity: 0; transform: translateY(10px); transition: 0.25s; pointer-events: none; z-index: 100; }}
         .toast.show {{ opacity: 1; transform: translateY(0); }}
         .toast.toast-error {{ background: var(--danger-dark); }}
-        .toast.toast-success {{ background: #16a34a; }}
+        .toast.toast-success {{ background: #15803d; }}
         .modal {{ display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.75); z-index: 50; align-items: center; justify-content: center; padding: 1rem; }}
         .modal.active {{ display: flex; }}
         .modal-content {{ background: var(--surface); border: 1px solid var(--border); border-radius: 12px; max-width: 95vw; width: 520px; padding: 1.5rem; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5); }}
@@ -1676,75 +1729,94 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
         <header>
             <div>
                 <div style="margin-bottom: 0.5rem;">
-                    <a id="backBtn" href="/admin" class="btn-secondary btn-sm">← Tableau de bord</a>
+                    <a id="backBtn" href="/admin" class="btn-secondary btn-sm" aria-label="Retourner au tableau de bord">← Tableau de bord</a>
                 </div>
                 <h1>🔗 /{slug}</h1>
                 <p id="headerSubtitle" style="color: var(--muted); font-size: 0.88rem; margin-top: 4px;">Chargement des informations du lien...</p>
             </div>
             <div class="header-actions">
-                <button class="btn-secondary btn-sm" onclick="copyShortLink()">📋 Copier lien court</button>
-                <button class="btn-secondary btn-sm" onclick="showQrModal()">QR Code</button>
-                <button class="btn-sm" onclick="openEditModal()">✏️ Modifier l'URL cible</button>
-                <button class="btn-danger btn-sm" onclick="promptDeleteLink()">🗑️ Supprimer</button>
+                <button class="btn-secondary btn-sm" onclick="copyShortLink()" aria-label="Copier le lien court dans le presse-papier">📋 Copier lien court</button>
+                <button class="btn-secondary btn-sm" onclick="showQrModal()" aria-label="Afficher le QR code vectoriel">QR Code</button>
+                <button class="btn-sm" onclick="openEditModal()" aria-label="Modifier l'URL cible de redirection">✏️ Modifier</button>
+                <button class="btn-secondary btn-sm" onclick="exportTelemetryCsv()" id="exportCsvBtn" aria-label="Exporter l'historique complet en CSV">📥 Exporter CSV</button>
+                <button class="btn-danger btn-sm" onclick="promptDeleteLink()" aria-label="Supprimer définitivement ce lien">🗑️ Supprimer</button>
             </div>
         </header>
 
-        <!-- Grille des statistiques résumées -->
-        <div class="stats-grid">
-            <div class="stat-card">
-                <span class="stat-lbl">👤 Clics Humains</span>
-                <span id="statHuman" class="stat-val" style="color: var(--success);">-</span>
-            </div>
-            <div class="stat-card">
-                <span class="stat-lbl">🤖 Scanners / Bots</span>
-                <span id="statBot" class="stat-val" style="color: var(--warning);">-</span>
-            </div>
-            <div class="stat-card">
-                <span class="stat-lbl">📊 Total Clics</span>
-                <span id="statTotal" class="stat-val" style="color: var(--primary);">-</span>
-            </div>
-            <div class="stat-card" style="grid-column: span 2;">
-                <span class="stat-lbl">🎯 URL Cible (Redirection)</span>
-                <div style="display: flex; gap: 0.5rem; align-items: center; margin-top: 4px;">
-                    <a id="targetUrlLink" href="#" target="_blank" style="color: var(--primary); word-break: break-all; text-decoration: none; font-size: 0.95rem;">Chargement...</a>
-                    <button class="btn-secondary btn-sm" onclick="openEditModal()" style="margin-left: auto;">Modifier</button>
+        <main>
+            <!-- Grille des statistiques résumées -->
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <span class="stat-lbl">👤 Clics Humains</span>
+                    <span id="statHuman" class="stat-val" style="color: var(--success);">-</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-lbl">🤖 Scanners / Bots</span>
+                    <span id="statBot" class="stat-val" style="color: var(--warning);">-</span>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-lbl">📊 Total Clics</span>
+                    <span id="statTotal" class="stat-val" style="color: var(--primary);">-</span>
+                </div>
+                <div class="stat-card" style="grid-column: span 2;">
+                    <span class="stat-lbl">🎯 URL Cible (Redirection)</span>
+                    <div style="display: flex; gap: 0.5rem; align-items: center; margin-top: 4px;">
+                        <a id="targetUrlLink" href="#" target="_blank" style="color: var(--primary); word-break: break-all; text-decoration: none; font-size: 0.95rem;">Chargement...</a>
+                        <button class="btn-secondary btn-sm" onclick="openEditModal()" style="margin-left: auto;">Modifier</button>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <span class="stat-lbl">📅 Date de création</span>
+                    <span id="statCreatedAt" style="color: #fff; font-size: 0.95rem; margin-top: 6px;">-</span>
                 </div>
             </div>
-            <div class="stat-card">
-                <span class="stat-lbl">📅 Date de création</span>
-                <span id="statCreatedAt" style="color: #fff; font-size: 0.95rem; margin-top: 6px;">-</span>
-            </div>
-        </div>
 
-        <!-- Tableau télémétrique des clics -->
-        <div class="card">
-            <div class="card-title" style="display: flex; justify-content: space-between; align-items: center;">
-                <span>📈 Télémétrie des 250 derniers clics</span>
-                <button class="btn-secondary btn-sm" onclick="loadData()">↻ Actualiser</button>
+            <!-- Bandeau d'analyse du trafic réseau (Option 1) -->
+            <div class="card" id="telemetrySummaryCard" style="display: none; margin-bottom: 2rem;">
+                <div class="card-title">🌐 Analyse du Trafic Réseau &amp; Géographie</div>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.5rem;">
+                    <div>
+                        <h4 style="font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.6rem;">Top Pays d'origine</h4>
+                        <div id="topCountriesList" style="display: flex; flex-direction: column; gap: 0.4rem; font-size: 0.88rem;">-</div>
+                    </div>
+                    <div>
+                        <h4 style="font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.6rem;">Sources (Referer)</h4>
+                        <div id="topReferersList" style="display: flex; flex-direction: column; gap: 0.4rem; font-size: 0.88rem;">-</div>
+                    </div>
+                    <div>
+                        <h4 style="font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.6rem;">Qualité du Trafic</h4>
+                        <div id="trafficQualityWidget" style="font-size: 0.88rem;">-</div>
+                    </div>
+                </div>
             </div>
-            <div class="table-container" tabindex="0" role="region" aria-label="Télémétrie des clics">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Date (UTC)</th>
-                            <th>Type</th>
-                            <th>IP</th>
-                            <th>Hash SHA-256</th>
-                            <th>Localisation</th>
-                            <th>Coordonnées</th>
-                            <th>ASN</th>
-                            <th>TLS</th>
-                            <th>Méthode</th>
-                            <th>Referer</th>
-                            <th>User-Agent</th>
-                        </tr>
-                    </thead>
-                    <tbody id="clicksTableBody">
-                        <tr><td colspan="11" style="text-align: center; color: var(--muted);">Chargement de la télémétrie...</td></tr>
-                    </tbody>
-                </table>
+
+            <!-- Tableau télémétrique des clics (5 colonnes claires + tiroir repliable) -->
+            <div class="card">
+                <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+                    <div style="display: flex; align-items: center; gap: 0.5rem;">
+                        <span>📈 Journal des derniers clics</span>
+                        <span id="clicksCountBadge" class="badge" style="background: rgba(56, 189, 248, 0.15); color: var(--primary);">0 clic</span>
+                    </div>
+                    <button class="btn-secondary btn-sm" onclick="loadData()" aria-label="Actualiser les données de clics">↻ Actualiser</button>
+                </div>
+                <div class="table-container" tabindex="0" role="region" aria-label="Tableau chronologique des clics">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Date / Heure</th>
+                                <th>Visiteur</th>
+                                <th>Localisation</th>
+                                <th>IP &amp; Réseau</th>
+                                <th style="text-align: right;">Diagnostic</th>
+                            </tr>
+                        </thead>
+                        <tbody id="clicksTableBody">
+                            <tr><td colspan="5" style="text-align: center; color: var(--muted); padding: 2rem;">Chargement de la télémétrie...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
             </div>
-        </div>
+        </main>
     </div>
 
     <!-- Modal Modifier Lien -->
@@ -1782,7 +1854,7 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
                 <div id="qrSvgContainer" class="qr-svg"></div>
                 <p style="font-size: 0.8rem; color: var(--muted); text-align: center;">Format SVG vectoriel haute qualité pour impression et documents.</p>
                 <div style="display: flex; gap: 0.5rem; width: 100%;">
-                    <a id="qrDownloadBtn" class="button" style="flex: 1; text-align: center; justify-content: center;">Télécharger .SVG</a>
+                    <a id="qrDownloadBtn" class="btn" style="flex: 1; text-align: center; justify-content: center;">Télécharger .SVG</a>
                     <button class="btn-secondary" style="flex: 1; justify-content: center;" onclick="closeQrModal()">Fermer</button>
                 </div>
             </div>
@@ -1810,17 +1882,32 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
     <script>
         const SLUG = "{slug}";
         const ORIGIN = "{origin}";
+        let allClicks = [];
+        let currentLink = null;
+        let lastFocusedElement = null;
 
         function getToken() {{
             const urlParams = new URLSearchParams(window.location.search);
             const paramToken = urlParams.get('token');
+            const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
             if (paramToken) {{
                 sessionStorage.setItem('admin_token', paramToken);
-                document.cookie = 'admin_token=' + encodeURIComponent(paramToken) + '; path=/; SameSite=Strict';
+                document.cookie = 'admin_token=' + encodeURIComponent(paramToken) + '; path=/; SameSite=Strict' + secureFlag;
                 window.history.replaceState(null, '', window.location.pathname);
                 return paramToken;
             }}
-            return sessionStorage.getItem('admin_token') || 'dev-test-token';
+            const sessionToken = sessionStorage.getItem('admin_token');
+            if (sessionToken) return sessionToken;
+
+            // Lecture du cookie pour sessions multi-onglets
+            const match = document.cookie.match(/(?:^|;\s*)admin_token=([^;]+)/);
+            if (match && match[1]) {{
+                const cookieToken = decodeURIComponent(match[1]);
+                sessionStorage.setItem('admin_token', cookieToken);
+                return cookieToken;
+            }}
+
+            return 'dev-test-token';
         }}
 
         let toastTimeout = null;
@@ -1854,7 +1941,125 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
             return res.json();
         }}
 
-        let currentLink = null;
+        function formatRelativeTime(dateStr) {{
+            try {{
+                const d = new Date(dateStr.endsWith('Z') ? dateStr : dateStr + 'Z');
+                const diff = (new Date() - d) / 1000;
+                if (diff < 60) return "à l'instant";
+                if (diff < 3600) return 'il y a ' + Math.floor(diff / 60) + ' min';
+                if (diff < 86400) return 'il y a ' + Math.floor(diff / 3600) + ' h';
+                return 'il y a ' + Math.floor(diff / 86400) + ' j';
+            }} catch(e) {{
+                return '';
+            }}
+        }}
+
+        function renderTrafficAnalytics(clicks) {{
+            const summaryCard = document.getElementById('telemetrySummaryCard');
+            if (!clicks || clicks.length === 0) {{
+                summaryCard.style.display = 'none';
+                return;
+            }}
+            summaryCard.style.display = 'block';
+
+            // Top Pays
+            const countries = {{}};
+            const referers = {{}};
+            let humanCount = 0;
+            let botCount = 0;
+
+            clicks.forEach(c => {{
+                if (c.is_bot === 1) botCount++; else humanCount++;
+                const country = (c.country && c.country !== 'Unknown' && c.country !== 'XX') ? c.country : 'Inconnu';
+                countries[country] = (countries[country] || 0) + 1;
+                let ref = (c.referer || '').trim();
+                if (!ref) ref = 'Accès Direct (aucun)';
+                else {{
+                    try {{
+                        const u = new URL(ref);
+                        ref = u.hostname;
+                    }} catch(e) {{}}
+                }}
+                referers[ref] = (referers[ref] || 0) + 1;
+            }});
+
+            const sortedCountries = Object.entries(countries).sort((a,b) => b[1] - a[1]).slice(0, 4);
+            const total = clicks.length;
+            document.getElementById('topCountriesList').innerHTML = sortedCountries.map(([name, count]) => {{
+                const pct = Math.round((count / total) * 100);
+                return `<div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span><strong>${{escapeHtml(name)}}</strong></span>
+                    <span style="color: var(--muted);">${{count}} <small>(${{pct}}%)</small></span>
+                </div>`;
+            }}).join('');
+
+            const sortedReferers = Object.entries(referers).sort((a,b) => b[1] - a[1]).slice(0, 4);
+            document.getElementById('topReferersList').innerHTML = sortedReferers.map(([name, count]) => {{
+                const pct = Math.round((count / total) * 100);
+                return `<div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span style="max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${{escapeHtml(name)}}">${{escapeHtml(name)}}</span>
+                    <span style="color: var(--muted);">${{count}} <small>(${{pct}}%)</small></span>
+                </div>`;
+            }}).join('');
+
+            const humanPct = Math.round((humanCount / total) * 100);
+            const botPct = 100 - humanPct;
+            document.getElementById('trafficQualityWidget').innerHTML = `
+                <div style="display: flex; justify-content: space-between; margin-bottom: 0.4rem;">
+                    <span style="color: var(--success);">👤 ${{humanCount}} humains (${{humanPct}}%)</span>
+                    <span style="color: var(--warning);">🤖 ${{botCount}} bots (${{botPct}}%)</span>
+                </div>
+                <div style="height: 8px; width: 100%; background: #334155; border-radius: 4px; overflow: hidden; display: flex;">
+                    <div style="width: ${{humanPct}}%; background: var(--success);"></div>
+                    <div style="width: ${{botPct}}%; background: var(--warning);"></div>
+                </div>
+            `;
+        }}
+
+        function toggleDetailsRow(idx) {{
+            const row = document.getElementById('drawerRow-' + idx);
+            const btn = document.getElementById('toggleBtn-' + idx);
+            if (!row || !btn) return;
+            const isHidden = row.style.display === 'none';
+            row.style.display = isHidden ? 'table-row' : 'none';
+            btn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
+            btn.innerText = isHidden ? '▲ Masquer' : '🔍 Détails';
+        }}
+
+        function exportTelemetryCsv() {{
+            if (!allClicks || allClicks.length === 0) {{
+                showToast('Aucun clic disponible pour l\'export.', 'error');
+                return;
+            }}
+            const headers = ['Date UTC', 'Type', 'IP', 'Hash SHA-256', 'Pays', 'Region', 'Ville', 'Latitude', 'Longitude', 'ASN', 'TLS', 'Methode', 'Referer', 'User-Agent'];
+            const rows = allClicks.map(c => [
+                `"${{ (c.clicked_at || '').replace(/"/g, '""') }}"`,
+                `"${{ c.is_bot === 1 ? 'Scanner' : 'Humain' }}"`,
+                `"${{ (c.ip_address || '').replace(/"/g, '""') }}"`,
+                `"${{ (c.ip_hash || '').replace(/"/g, '""') }}"`,
+                `"${{ (c.country || '').replace(/"/g, '""') }}"`,
+                `"${{ (c.region || '').replace(/"/g, '""') }}"`,
+                `"${{ (c.city || '').replace(/"/g, '""') }}"`,
+                `"${{ c.latitude || '' }}"`,
+                `"${{ c.longitude || '' }}"`,
+                `"${{ c.asn || '' }}"`,
+                `"${{ (c.tls_version || '').replace(/"/g, '""') }}"`,
+                `"${{ (c.http_method || '').replace(/"/g, '""') }}"`,
+                `"${{ (c.referer || '').replace(/"/g, '""') }}"`,
+                `"${{ (c.user_agent || '').replace(/"/g, '""') }}"`
+            ]);
+            const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
+            const blob = new Blob([csvContent], {{ type: 'text/csv;charset=utf-8;' }});
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.setAttribute('href', url);
+            link.setAttribute('download', `${{SLUG}}-telemetrie-${{new Date().toISOString().slice(0,10)}}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+            showToast('Export CSV téléchargé avec succès !', 'success');
+        }}
 
         async function loadData() {{
             document.getElementById('backBtn').href = '/admin';
@@ -1877,30 +2082,69 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
                 }}
 
                 const tbody = document.getElementById('clicksTableBody');
+                const countBadge = document.getElementById('clicksCountBadge');
                 if (statsRes.success && statsRes.data) {{
-                    const clicks = statsRes.data;
-                    if (clicks.length === 0) {{
-                        tbody.innerHTML = '<tr><td colspan="11" style="text-align: center; color: var(--muted);">Aucun clic enregistré pour ce slug pour le moment.</td></tr>';
+                    allClicks = statsRes.data;
+                    if (countBadge) countBadge.innerText = allClicks.length + (allClicks.length > 1 ? ' clics' : ' clic');
+                    renderTrafficAnalytics(allClicks);
+
+                    if (allClicks.length === 0) {{
+                        tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--muted); padding: 2rem;">Aucun clic enregistré pour ce slug pour le moment.</td></tr>';
                         return;
                     }}
-                    tbody.innerHTML = clicks.map(c => {{
+
+                    tbody.innerHTML = allClicks.map((c, idx) => {{
                         const isBot = c.is_bot === 1;
                         const badge = isBot 
                             ? '<span class="badge badge-bot">🤖 Scanner</span>' 
                             : '<span class="badge badge-human">👤 Humain</span>';
                         const loc = [c.city, c.region, c.country].filter(x => x && x !== 'Unknown' && x !== 'XX').join(', ') || 'Inconnu';
+                        const rel = formatRelativeTime(c.clicked_at);
+                        const displayDate = c.clicked_at.replace('T', ' ').replace('Z', '');
+
                         return `<tr>
-                            <td style="white-space: nowrap;">${{c.clicked_at.replace('T', ' ').replace('Z', '')}}</td>
-                            <td>${{badge}}</td>
-                            <td style="font-family: monospace;">${{escapeHtml(c.ip_address)}}</td>
-                            <td class="truncate-hash" title="${{c.ip_hash}}">${{c.ip_hash.substring(0, 10)}}...</td>
+                            <td>
+                                <strong>${{displayDate}}</strong>
+                                ${{rel ? `<br><small style="color: var(--muted);">${{rel}}</small>` : ''}}
+                            </td>
+                            <td>
+                                ${{badge}}
+                                <span style="font-size: 0.76rem; color: var(--muted); margin-left: 6px;">${{escapeHtml(c.http_method)}}</span>
+                            </td>
                             <td>${{escapeHtml(loc)}}</td>
-                            <td style="font-family: monospace; font-size: 0.78rem;">${{c.latitude}}, ${{c.longitude}}</td>
-                            <td>AS${{c.asn}}</td>
-                            <td>${{escapeHtml(c.tls_version)}}</td>
-                            <td><strong>${{escapeHtml(c.http_method)}}</strong></td>
-                            <td style="max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${{escapeHtml(c.referer)}}">${{escapeHtml(c.referer)}}</td>
-                            <td style="max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.78rem;" title="${{escapeHtml(c.user_agent)}}">${{escapeHtml(c.user_agent)}}</td>
+                            <td>
+                                <span style="font-family: monospace;">${{escapeHtml(c.ip_address)}}</span>
+                                <br><small style="color: var(--muted);">AS${{c.asn}}</small>
+                            </td>
+                            <td style="text-align: right;">
+                                <button type="button" class="btn-secondary btn-sm" onclick="toggleDetailsRow(${{idx}})" id="toggleBtn-${{idx}}" aria-expanded="false" aria-controls="drawerRow-${{idx}}">🔍 Détails</button>
+                            </td>
+                        </tr>
+                        <tr id="drawerRow-${{idx}}" class="drawer-row" style="display: none;">
+                            <td colspan="5">
+                                <div class="drawer-grid">
+                                    <div class="drawer-item">
+                                        <label>Hash IP SHA-256</label>
+                                        <code>${{escapeHtml(c.ip_hash)}}</code>
+                                    </div>
+                                    <div class="drawer-item">
+                                        <label>Coordonnées GPS</label>
+                                        <code>${{c.latitude}}, ${{c.longitude}}</code>
+                                    </div>
+                                    <div class="drawer-item">
+                                        <label>Protocole TLS</label>
+                                        <code>${{escapeHtml(c.tls_version || 'Inconnu')}}</code>
+                                    </div>
+                                    <div class="drawer-item">
+                                        <label>Source Référent</label>
+                                        <span style="word-break: break-all; font-size: 0.8rem;">${{escapeHtml(c.referer || 'Accès Direct (aucun)')}}</span>
+                                    </div>
+                                    <div class="drawer-item" style="grid-column: 1 / -1;">
+                                        <label>User-Agent Complet</label>
+                                        <code style="color: #94a3b8;">${{escapeHtml(c.user_agent || 'Inconnu')}}</code>
+                                    </div>
+                                </div>
+                            </td>
                         </tr>`;
                     }}).join('');
                 }}
@@ -1911,13 +2155,19 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
 
         function openEditModal() {{
             if (!currentLink) return;
+            lastFocusedElement = document.activeElement;
             document.getElementById('editLabel').value = currentLink.label || '';
             document.getElementById('editTargetUrl').value = currentLink.target_url || '';
             document.getElementById('editModal').classList.add('active');
+            document.getElementById('editLabel').focus();
         }}
 
         function closeEditModal() {{
             document.getElementById('editModal').classList.remove('active');
+            if (lastFocusedElement) {{
+                lastFocusedElement.focus();
+                lastFocusedElement = null;
+            }}
         }}
 
         async function handleUpdateLink(e) {{
@@ -1946,6 +2196,7 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
         }}
 
         async function showQrModal() {{
+            lastFocusedElement = document.activeElement;
             const container = document.getElementById('qrSvgContainer');
             container.innerHTML = '<div style="text-align: center; color: #64748b; padding-top: 80px;">Chargement du QR code...</div>';
             document.getElementById('qrModal').classList.add('active');
@@ -1958,6 +2209,7 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
                 const dlBtn = document.getElementById('qrDownloadBtn');
                 dlBtn.href = URL.createObjectURL(blob);
                 dlBtn.download = SLUG + '-qr.svg';
+                dlBtn.focus();
             }} catch (err) {{
                 container.innerHTML = '<div style="color: var(--danger);">Erreur de chargement</div>';
             }}
@@ -1965,14 +2217,24 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
 
         function closeQrModal() {{
             document.getElementById('qrModal').classList.remove('active');
+            if (lastFocusedElement) {{
+                lastFocusedElement.focus();
+                lastFocusedElement = null;
+            }}
         }}
 
         function promptDeleteLink() {{
+            lastFocusedElement = document.activeElement;
             document.getElementById('deleteModal').classList.add('active');
+            document.getElementById('confirmDeleteBtn').focus();
         }}
 
         function closeDeleteModal() {{
             document.getElementById('deleteModal').classList.remove('active');
+            if (lastFocusedElement) {{
+                lastFocusedElement.focus();
+                lastFocusedElement = null;
+            }}
         }}
 
         async function executeDelete() {{
@@ -1987,7 +2249,7 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
                 showToast('Lien supprimé avec succès. Redirection...', 'success');
                 setTimeout(() => {{
                     window.location.href = '/admin';
-                }}, 1000);
+                }}, 800);
             }} catch (err) {{
                 showToast('Erreur lors de la suppression : ' + err.message, 'error');
                 btn.disabled = false;
@@ -2000,12 +2262,17 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
             return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         }}
 
-        // Dismiss modals on Escape key or outside click
+        // Raccourcis clavier (Échap pour fermer, Cmd/Ctrl+Entrée pour soumettre)
         document.addEventListener('keydown', (e) => {{
             if (e.key === 'Escape') {{
                 closeEditModal();
                 closeQrModal();
                 closeDeleteModal();
+            }} else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {{
+                if (document.activeElement && document.activeElement.form) {{
+                    e.preventDefault();
+                    document.activeElement.form.requestSubmit();
+                }}
             }}
         }});
 
