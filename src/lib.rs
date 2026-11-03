@@ -1102,16 +1102,14 @@ fn serve_admin_login_page() -> Result<Response> {
     Ok(Response::ok(html)?.with_headers(headers))
 }
 
-fn serve_admin_dashboard(origin: &str) -> Result<Response> {
-    let html = format!(
-        r#"<!DOCTYPE html>
+const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>VLink — Raccourcisseur d'URL & Télémétrie</title>
+    <title>VLink — Raccourcisseur d'URL &amp; Télémétrie</title>
     <style>
-        :root {{
+        :root {
             --bg: #0b1120;
             --surface: #1e293b;
             --surface-hover: #293548;
@@ -1124,64 +1122,164 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
             --warning: #fbbf24;
             --danger: #ef4444;
             --danger-dark: #dc2626;
-        }}
-        * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-        body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 1.5rem; }}
-        .container {{ max-width: 1200px; margin: 0 auto; }}
-        header {{ display: flex; justify-content: space-between; align-items: center; padding-bottom: 1.5rem; border-bottom: 1px solid var(--border); margin-bottom: 2rem; flex-wrap: wrap; gap: 1rem; }}
-        h1 {{ font-size: 1.5rem; color: var(--primary); display: flex; align-items: center; gap: 0.5rem; }}
-        .header-actions {{ display: flex; gap: 0.5rem; align-items: center; }}
-        .badge {{ padding: 3px 8px; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }}
-        .badge-human {{ background: rgba(52, 211, 153, 0.15); color: var(--success); border: 1px solid rgba(52, 211, 153, 0.3); }}
-        .badge-bot {{ background: rgba(251, 191, 36, 0.15); color: var(--warning); border: 1px solid rgba(251, 191, 36, 0.3); }}
-        .card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 1.5rem; margin-bottom: 2rem; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2); }}
-        .card-title {{ font-size: 1.1rem; font-weight: 600; margin-bottom: 1rem; color: #e2e8f0; }}
-        .form-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; align-items: end; }}
-        label {{ display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 0.35rem; font-weight: 500; }}
-        input, select {{ width: 100%; padding: 9px 12px; background: #0f172a; border: 1px solid var(--border); border-radius: 6px; color: #fff; font-size: 0.9rem; }}
-        button:focus-visible, a.btn:focus-visible, a.btn-primary:focus-visible, input:focus-visible, select:focus-visible, details summary:focus-visible {{ outline: 2px solid var(--primary); outline-offset: 2px; }}
-        button, a.btn {{ padding: 9px 16px; background: var(--primary-dark); color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; transition: 0.15s; font-size: 0.9rem; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; box-sizing: border-box; vertical-align: middle; }}
-        button:hover, a.btn:hover {{ background: #075985; color: #fff; text-decoration: none; }}
-        button.btn-primary, a.btn-primary {{ background: var(--primary-dark); color: #ffffff; border: 1px solid var(--primary); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }}
-        button.btn-primary:hover, a.btn-primary:hover {{ background: #075985; border-color: #7dd3fc; }}
-        button.btn-secondary, a.btn-secondary {{ background: #334155; color: #fff; border: 1px solid var(--border); }}
-        button.btn-secondary:hover, a.btn-secondary:hover {{ background: #475569; color: #fff; }}
-        button.btn-danger, a.btn-danger {{ background: var(--danger-dark); color: #fff; border: 1px solid var(--danger); }}
-        button.btn-danger:hover, a.btn-danger:hover {{ background: #b91c1c; border-color: #f87171; }}
-        button.btn-sm, a.btn-sm {{ padding: 5px 12px; font-size: 0.82rem; }}
-        table {{ width: 100%; border-collapse: collapse; margin-top: 0.5rem; }}
-        th, td {{ padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--border); font-size: 0.88rem; }}
-        th {{ color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.05em; }}
-        tbody tr:hover {{ background: var(--surface-hover); }}
-        .link-url {{ font-family: monospace; color: var(--primary); word-break: break-all; }}
-        .target-url {{ color: var(--muted); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
-        .actions-cell {{ display: flex; gap: 6px; flex-wrap: wrap; }}
-        .modal {{ display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.75); z-index: 50; align-items: center; justify-content: center; padding: 1rem; }}
-        .modal.active {{ display: flex; }}
-        .modal-content {{ background: var(--surface); border: 1px solid var(--border); border-radius: 12px; max-width: 95vw; width: 1050px; max-height: 90vh; overflow-y: auto; padding: 1.5rem; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5); }}
-        .modal-header {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }}
-        .modal-close {{ font-size: 1.5rem; background: none; border: none; color: var(--muted); cursor: pointer; padding: 0 4px; }}
-        .modal-close:hover {{ color: #fff; }}
-        .qr-box {{ display: flex; flex-direction: column; align-items: center; gap: 1rem; padding: 1.5rem 0; }}
-        .qr-svg {{ background: #ffffff; padding: 1rem; border-radius: 8px; width: 220px; height: 220px; }}
-        .toast {{ position: fixed; bottom: 20px; right: 20px; background: var(--primary-dark); color: white; padding: 10px 18px; border-radius: 6px; font-weight: 500; font-size: 0.88rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.3); opacity: 0; transform: translateY(10px); transition: 0.25s; pointer-events: none; z-index: 100; }}
-        .toast.show {{ opacity: 1; transform: translateY(0); }}
-        .toast.toast-error {{ background: var(--danger-dark); }}
-        .toast.toast-success {{ background: #15803d; }}
-        .table-container {{ overflow-x: auto; border-radius: 6px; }}
-        .table-container:focus-visible {{ outline: 2px solid var(--primary); outline-offset: 2px; }}
-        .truncate-hash {{ font-family: monospace; font-size: 0.78rem; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            padding: 1.5rem;
+            line-height: 1.5;
+        }
+        .container { max-width: 1200px; margin: 0 auto; }
+        .tabular { font-variant-numeric: tabular-nums; }
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding-bottom: 1.5rem;
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 2rem;
+            flex-wrap: wrap;
+            gap: 1rem;
+        }
+        h1 { font-size: 1.5rem; color: var(--primary); display: flex; align-items: center; gap: 0.5rem; }
+        .header-actions { display: flex; gap: 0.5rem; align-items: center; }
+        .badge {
+            padding: 3px 8px;
+            border-radius: 9999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+        .badge-human { background: rgba(52, 211, 153, 0.15); color: var(--success); border: 1px solid rgba(52, 211, 153, 0.3); }
+        .badge-bot { background: rgba(251, 191, 36, 0.15); color: var(--warning); border: 1px solid rgba(251, 191, 36, 0.3); }
+        .badge-info { background: rgba(56, 189, 248, 0.15); color: var(--primary); border: 1px solid rgba(56, 189, 248, 0.3); }
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 1.5rem;
+            margin-bottom: 2rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
+        }
+        .card-title { font-size: 1.1rem; font-weight: 600; margin-bottom: 1rem; color: #e2e8f0; }
+        .form-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 1rem;
+            align-items: end;
+        }
+        label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 0.35rem; font-weight: 500; }
+        input, select {
+            width: 100%;
+            padding: 9px 12px;
+            background: #0f172a;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            color: #fff;
+            font-size: 0.9rem;
+        }
+        button:focus-visible, a.btn:focus-visible, a.btn-primary:focus-visible, input:focus-visible, select:focus-visible, details summary:focus-visible {
+            outline: 2px solid var(--primary);
+            outline-offset: 2px;
+        }
+        button, a.btn {
+            padding: 9px 16px;
+            background: var(--primary-dark);
+            color: #fff;
+            border: none;
+            border-radius: 6px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: 0.15s;
+            font-size: 0.9rem;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            text-decoration: none;
+            box-sizing: border-box;
+            vertical-align: middle;
+        }
+        button:hover, a.btn:hover { background: #075985; color: #fff; text-decoration: none; }
+        button.btn-primary, a.btn-primary {
+            background: var(--primary-dark);
+            color: #ffffff;
+            border: 1px solid var(--primary);
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+        }
+        button.btn-primary:hover, a.btn-primary:hover { background: #075985; border-color: #7dd3fc; }
+        button.btn-secondary, a.btn-secondary { background: #334155; color: #fff; border: 1px solid var(--border); }
+        button.btn-secondary:hover, a.btn-secondary:hover { background: #475569; color: #fff; }
+        button.btn-danger, a.btn-danger { background: var(--danger-dark); color: #fff; border: 1px solid var(--danger); }
+        button.btn-danger:hover, a.btn-danger:hover { background: #b91c1c; border-color: #f87171; }
+        button.btn-sm, a.btn-sm { padding: 5px 12px; font-size: 0.82rem; }
+        table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
+        th, td { padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--border); font-size: 0.88rem; }
+        th { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.05em; }
+        tbody tr:hover { background: var(--surface-hover); }
+        .link-url { font-family: monospace; color: var(--primary); word-break: break-all; font-size: 0.82rem; }
+        .target-url { color: var(--muted); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82rem; display: block; }
+        .actions-cell { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+        .modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.75);
+            z-index: 50;
+            align-items: center;
+            justify-content: center;
+            padding: 1rem;
+        }
+        .modal.active { display: flex; }
+        .modal-content {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            max-width: 95vw;
+            width: 480px;
+            padding: 1.5rem;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5);
+        }
+        .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
+        .modal-close { font-size: 1.5rem; background: none; border: none; color: var(--muted); cursor: pointer; padding: 0 4px; }
+        .modal-close:hover { color: #fff; }
+        .qr-box { display: flex; flex-direction: column; align-items: center; gap: 1rem; padding: 1.5rem 0; }
+        .qr-svg { background: #ffffff; padding: 1rem; border-radius: 8px; width: 220px; height: 220px; }
+        .toast {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            background: var(--primary-dark);
+            color: white;
+            padding: 10px 18px;
+            border-radius: 6px;
+            font-weight: 500;
+            font-size: 0.88rem;
+            box-shadow: 0 10px 15px -3px rgba(0,0,0,0.3);
+            opacity: 0;
+            transform: translateY(10px);
+            transition: 0.25s;
+            pointer-events: none;
+            z-index: 100;
+        }
+        .toast.show { opacity: 1; transform: translateY(0); }
+        .toast.toast-error { background: var(--danger-dark); }
+        .toast.toast-success { background: #15803d; }
+        .table-container { overflow-x: auto; border-radius: 6px; }
+        .table-container:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
     </style>
 </head>
 <body>
     <div class="container">
         <header>
             <div>
-                <h1>🔗 VLink — Raccourcisseur d'URL</h1>
-                <p style="color: var(--muted); font-size: 0.85rem; margin-top: 4px;">Plateforme de redirection haute performance & télémétrie Cloudflare D1</p>
+                <h1>🔗 VLink</h1>
+                <p style="color: var(--muted); font-size: 0.85rem; margin-top: 4px;">Raccourcisseur d'URL haute performance &amp; télémétrie Cloudflare D1</p>
             </div>
             <div class="header-actions">
-                <span id="authStatus" class="badge badge-human">✓ Connecté</span>
                 <button class="btn-secondary btn-sm" onclick="logout()" aria-label="Se déconnecter de l'administration">Déconnexion</button>
             </div>
         </header>
@@ -1193,22 +1291,22 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
                 <form id="createLinkForm" onsubmit="handleCreateLink(event)" class="form-grid">
                     <div>
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
-                            <label for="newSlug" style="margin-bottom: 0;">Slug (court) *</label>
+                            <label for="newSlug" style="margin-bottom: 0;">Slug *</label>
                             <button type="button" class="btn-secondary btn-sm" onclick="generateRandomSlug(event)" style="padding: 2px 8px; font-size: 0.75rem;" title="Générer un slug aléatoire sans collision">🎲 Aléatoire</button>
                         </div>
-                        <input type="text" id="newSlug" placeholder="ex: cv, doc ou cliquez sur Aléatoire" required pattern="[A-Za-z0-9_\-]+" />
-                        <small style="color: var(--muted); font-size: 0.76rem; display: block; margin-top: 0.35rem;">Lettres, chiffres, tirets (-) et underscores (_) uniquement.</small>
+                        <input type="text" id="newSlug" placeholder="ex: cv, doc ou Aléatoire" required pattern="[A-Za-z0-9_\-]+" />
+                        <small style="color: var(--muted); font-size: 0.76rem; display: block; margin-top: 0.35rem;">Lettres, chiffres, tirets (-) et underscores (_).</small>
                     </div>
                     <div>
                         <label for="newLabel">Libellé / Contexte *</label>
                         <input type="text" id="newLabel" placeholder="ex: Mon CV / Portfolio" required />
                     </div>
                     <div>
-                        <label for="newTarget">URL Cible (Optionnel, valeur par défaut sinon)</label>
-                        <input type="url" id="newTarget" placeholder="Laisser vide pour l'URL cible par défaut" />
+                        <label for="newTarget">URL Cible (Optionnel)</label>
+                        <input type="url" id="newTarget" placeholder="URL par défaut si non renseignée" />
                     </div>
                     <div>
-                        <button type="submit" class="btn-primary" style="width: 100%;">Générer le lien</button>
+                        <button type="submit" class="btn-primary" style="width: 100%;">Créer le lien</button>
                     </div>
                 </form>
             </div>
@@ -1216,35 +1314,33 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
             <!-- Liste des liens & Télémétrie -->
             <div class="card">
                 <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
-                    <span>📊 Liens actifs & Télémétrie</span>
+                    <span>📊 Liens actifs &amp; Télémétrie</span>
                     <div style="display: flex; gap: 0.5rem; align-items: center;">
-                        <span id="linksCountBadge" class="badge" style="background: rgba(56, 189, 248, 0.15); color: var(--primary);">0 lien</span>
+                        <span id="linksCountBadge" class="badge badge-info tabular">0 lien</span>
                         <button class="btn-secondary btn-sm" onclick="loadLinks()" aria-label="Actualiser la liste des liens">↻ Actualiser</button>
                     </div>
                 </div>
 
                 <!-- Champ de recherche multi-critères avec raccourci '/' -->
                 <div style="display: flex; gap: 0.75rem; margin-bottom: 1rem; align-items: center; flex-wrap: wrap;">
-                    <input type="search" id="searchInput" placeholder="🔍 Filtrer par slug, lien court, libellé ou URL cible... (Raccourci : '/')" oninput="handleSearch()" style="flex: 1; min-width: 260px;" />
-                    <button type="button" class="btn-secondary btn-sm" onclick="clearSearch()" aria-label="Effacer le filtre de recherche">Effacer le filtre</button>
+                    <input type="search" id="searchInput" placeholder="🔍 Filtrer par slug, libellé ou URL cible... (Raccourci : '/')" oninput="handleSearch()" style="flex: 1; min-width: 260px;" />
+                    <button type="button" class="btn-secondary btn-sm" onclick="clearSearch()" aria-label="Effacer le filtre de recherche">Effacer</button>
                 </div>
 
                 <div class="table-container" tabindex="0" role="region" aria-label="Tableau des liens et télémétrie">
                     <table>
                         <thead>
                             <tr>
-                                <th>Slug</th>
                                 <th>Lien Court</th>
-                                <th>Libellé</th>
-                                <th>URL Cible</th>
+                                <th>Libellé &amp; Cible</th>
                                 <th>Humains</th>
                                 <th>Scanners / Bots</th>
-                                <th>Date Création</th>
+                                <th>Création</th>
                                 <th>Actions</th>
                             </tr>
                         </thead>
                         <tbody id="linksTableBody">
-                            <tr><td colspan="8" style="text-align: center; color: var(--muted);">Chargement des liens...</td></tr>
+                            <tr><td colspan="6" style="text-align: center; color: var(--muted); padding: 2rem;">Chargement des liens...</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -1254,12 +1350,12 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
             <details class="card" style="margin-bottom: 2rem;">
                 <summary class="card-title" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; user-select: none;">
                     <span>⚙️ Configuration générale (Redirection racine &amp; repli)</span>
-                    <span id="currentDefaultUrlBadge" class="badge" style="background: rgba(56, 189, 248, 0.15); color: var(--primary); max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Chargement...</span>
+                    <span id="currentDefaultUrlBadge" class="badge badge-info" style="max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Chargement...</span>
                 </summary>
                 <form id="saveSettingsForm" onsubmit="handleSaveSettings(event)" style="display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; margin-top: 1rem;">
                     <div style="flex: 1; min-width: 280px;">
                         <label for="defaultTargetInput">URL cible par défaut (Redirection racine <code>/</code> &amp; liens sans cible personnalisée)</label>
-                        <input type="url" id="defaultTargetInput" required placeholder="{DEFAULT_TARGET_URL}" />
+                        <input type="url" id="defaultTargetInput" required placeholder="{{DEFAULT_TARGET_URL}}" />
                     </div>
                     <button type="submit" id="saveSettingsBtn" class="btn-primary" style="padding: 9px 18px;">Enregistrer</button>
                 </form>
@@ -1304,89 +1400,88 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
     <div id="toast" class="toast" role="status" aria-live="polite">Action effectuée avec succès</div>
 
     <script>
-        const ORIGIN = "{origin}";
+        const ORIGIN = "{{ORIGIN}}";
         let lastFocusedElement = null;
 
-        function getToken() {{
+        function getToken() {
             const urlParams = new URLSearchParams(window.location.search);
             const paramToken = urlParams.get('token');
             const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
-            if (paramToken) {{
+            if (paramToken) {
                 sessionStorage.setItem('admin_token', paramToken);
                 document.cookie = 'admin_token=' + encodeURIComponent(paramToken) + '; path=/; SameSite=Strict' + secureFlag;
                 window.history.replaceState(null, '', window.location.pathname);
                 return paramToken;
-            }}
+            }
             const sessionToken = sessionStorage.getItem('admin_token');
             if (sessionToken) return sessionToken;
 
-            // Lecture du cookie pour sessions multi-onglets
             const match = document.cookie.match(/(?:^|;\s*)admin_token=([^;]+)/);
-            if (match && match[1]) {{
+            if (match && match[1]) {
                 const cookieToken = decodeURIComponent(match[1]);
                 sessionStorage.setItem('admin_token', cookieToken);
                 return cookieToken;
-            }}
+            }
 
             return 'dev-test-token';
-        }}
+        }
 
         let toastTimeout = null;
-        function showToast(msg, type = 'info') {{
+        function showToast(msg, type = 'info') {
             const t = document.getElementById('toast');
             t.innerText = msg;
             t.className = 'toast show' + (type === 'error' ? ' toast-error' : type === 'success' ? ' toast-success' : '');
             if (toastTimeout) clearTimeout(toastTimeout);
-            toastTimeout = setTimeout(() => {{
+            toastTimeout = setTimeout(() => {
                 t.classList.remove('show');
-            }}, 3200);
-        }}
+            }, 3200);
+        }
 
-        function copyToClipboard(text, slug) {{
-            navigator.clipboard.writeText(text).then(() => {{
+        function copyToClipboard(text, slug) {
+            navigator.clipboard.writeText(text).then(() => {
                 showToast(slug ? 'Lien /' + slug + ' copié !' : 'Lien copié dans le presse-papier !', 'success');
-            }});
-        }}
+            });
+        }
 
-        function logout() {{
+        function logout() {
             sessionStorage.removeItem('admin_token');
             document.cookie = 'admin_token=; path=/; max-age=0';
             window.location.href = '/admin';
-        }}
+        }
 
-        async function apiFetch(endpoint, options = {{}}) {{
+        async function apiFetch(endpoint, options = {}) {
             const token = getToken();
-            options.headers = options.headers || {{}};
+            options.headers = options.headers || {};
             options.headers['Authorization'] = 'Bearer ' + token;
             const res = await fetch(endpoint, options);
-            if (res.status === 401) {{
+            if (res.status === 401) {
                 showToast('Session expirée ou jeton ADMIN_TOKEN invalide.', 'error');
                 setTimeout(logout, 1500);
                 throw new Error('Unauthorized');
-            }}
+            }
             return res.json();
-        }}
+        }
 
         let allLinks = [];
-        let activeDefaultUrl = "{DEFAULT_TARGET_URL}";
+        let activeDefaultUrl = "{{DEFAULT_TARGET_URL}}";
         let slugToDelete = null;
 
-        async function loadSettings() {{
-            try {{
+        async function loadSettings() {
+            try {
                 const res = await apiFetch('/api/settings');
-                if (res.success && res.data && res.data.default_target_url) {{
+                if (res.success && res.data && res.data.default_target_url) {
                     activeDefaultUrl = res.data.default_target_url;
                     const input = document.getElementById('defaultTargetInput');
                     const badge = document.getElementById('currentDefaultUrlBadge');
                     if (input) input.value = activeDefaultUrl;
                     if (badge) badge.innerText = activeDefaultUrl;
-                }}
-            }} catch (err) {{
+                }
+            } catch (err) {
                 console.error('Erreur chargement paramètres :', err);
-            }}
-        }}
+            }
+        }
 
-        async function handleSaveSettings(e) {{
+        async function handleSaveSettings(e) {
             e.preventDefault();
             const input = document.getElementById('defaultTargetInput');
             const btn = document.getElementById('saveSettingsBtn');
@@ -1394,240 +1489,244 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
             if (!url) return;
             btn.disabled = true;
             btn.innerText = 'Enregistrement...';
-            try {{
-                const res = await apiFetch('/api/settings', {{
+            try {
+                const res = await apiFetch('/api/settings', {
                     method: 'PUT',
-                    headers: {{ 'Content-Type': 'application/json' }},
-                    body: JSON.stringify({{ default_target_url: url }})
-                }});
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ default_target_url: url })
+                });
                 if (!res.success) throw new Error(res.error);
                 activeDefaultUrl = res.data.default_target_url;
                 document.getElementById('currentDefaultUrlBadge').innerText = activeDefaultUrl;
                 showToast('URL cible par défaut mise à jour !', 'success');
-            }} catch (err) {{
+            } catch (err) {
                 showToast('Erreur lors de la sauvegarde : ' + err.message, 'error');
-            }} finally {{
+            } finally {
                 btn.disabled = false;
                 btn.innerText = 'Enregistrer';
-            }}
-        }}
+            }
+        }
 
-        function renderLinks(links) {{
+        function renderLinks(links) {
             const tbody = document.getElementById('linksTableBody');
             const countBadge = document.getElementById('linksCountBadge');
             if (countBadge) countBadge.innerText = links.length + (links.length > 1 ? ' liens' : ' lien');
 
-            if (!links || links.length === 0) {{
-                tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: var(--muted); padding: 2rem;">Aucun lien correspondant.</td></tr>';
+            if (!links || links.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--muted); padding: 2rem;">Aucun lien correspondant.</td></tr>';
                 return;
-            }}
+            }
 
-            tbody.innerHTML = links.map(l => {{
+            tbody.innerHTML = links.map(l => {
                 const fullUrl = ORIGIN + '/' + l.slug;
                 const detailsUrl = '/admin/details/' + encodeURIComponent(l.slug);
                 return `<tr>
-                    <td><strong>${{escapeHtml(l.slug)}}</strong></td>
                     <td>
-                        <a href="${{fullUrl}}" target="_blank" class="link-url" aria-label="Tester le lien court ${{escapeHtml(l.slug)}} dans un nouvel onglet">${{escapeHtml(fullUrl)}}</a>
-                        <button class="btn-secondary btn-sm" style="margin-left: 6px;" onclick="copyToClipboard('${{fullUrl}}', '${{escapeHtml(l.slug)}}')" aria-label="Copier le lien court ${{escapeHtml(l.slug)}}">Copier</button>
+                        <strong style="color: var(--primary); font-size: 0.95rem;">/${escapeHtml(l.slug)}</strong>
+                        <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px;">
+                            <a href="${fullUrl}" target="_blank" class="link-url" aria-label="Tester le lien court /${escapeHtml(l.slug)} dans un nouvel onglet">${escapeHtml(fullUrl)}</a>
+                            <button type="button" class="btn-secondary btn-sm" style="padding: 2px 7px; font-size: 0.72rem;" onclick="copyToClipboard('${fullUrl}', '${escapeHtml(l.slug)}')" aria-label="Copier le lien court /${escapeHtml(l.slug)}">Copier</button>
+                        </div>
                     </td>
-                    <td>${{escapeHtml(l.label)}}</td>
-                    <td class="target-url" title="${{escapeHtml(l.target_url)}}">${{escapeHtml(l.target_url)}}</td>
-                    <td><span class="badge badge-human">👤 ${{l.human_clicks}}</span></td>
-                    <td><span class="badge badge-bot">🤖 ${{l.bot_clicks}}</span></td>
-                    <td style="color: var(--muted); font-size: 0.8rem;">${{l.created_at.replace('T', ' ').replace('Z', '')}}</td>
+                    <td>
+                        <div style="font-weight: 600; color: #e2e8f0;">${escapeHtml(l.label)}</div>
+                        <span class="target-url" title="${escapeHtml(l.target_url)}">↳ ${escapeHtml(l.target_url)}</span>
+                    </td>
+                    <td><span class="badge badge-human tabular">👤 ${l.human_clicks}</span></td>
+                    <td><span class="badge badge-bot tabular">🤖 ${l.bot_clicks}</span></td>
+                    <td><span class="tabular" style="color: var(--muted); font-size: 0.8rem;">${l.created_at.replace('T', ' ').replace('Z', '')}</span></td>
                     <td class="actions-cell">
-                        <a href="${{detailsUrl}}" class="btn-primary btn-sm" aria-label="Consulter les détails et la télémétrie du lien ${{escapeHtml(l.slug)}}">📊 Détails (${{l.total_clicks}})</a>
-                        <button type="button" class="btn-secondary btn-sm" onclick="showQrModal('${{escapeHtml(l.slug)}}')" aria-label="Afficher le QR code pour le lien ${{escapeHtml(l.slug)}}">QR Code</button>
-                        <button type="button" class="btn-danger btn-sm" onclick="promptDeleteLink('${{escapeHtml(l.slug)}}')" title="Supprimer définitivement ce lien" aria-label="Supprimer le lien ${{escapeHtml(l.slug)}}">🗑️</button>
+                        <a href="${detailsUrl}" class="btn-primary btn-sm" aria-label="Consulter les détails et la télémétrie du lien /${escapeHtml(l.slug)}">📊 Détails (${l.total_clicks})</a>
+                        <button type="button" class="btn-secondary btn-sm" onclick="showQrModal('${escapeHtml(l.slug)}')" aria-label="Afficher le QR code pour le lien /${escapeHtml(l.slug)}">QR Code</button>
+                        <button type="button" class="btn-danger btn-sm" onclick="promptDeleteLink('${escapeHtml(l.slug)}')" title="Supprimer définitivement ce lien" aria-label="Supprimer le lien /${escapeHtml(l.slug)}">🗑️</button>
                     </td>
                 </tr>`;
-            }}).join('');
-        }}
+            }).join('');
+        }
 
-        async function loadLinks() {{
+        async function loadLinks() {
             const tbody = document.getElementById('linksTableBody');
-            try {{
+            try {
                 const res = await apiFetch('/api/links');
                 if (!res.success) throw new Error(res.error);
                 allLinks = res.data || [];
                 handleSearch();
-            }} catch (err) {{
-                tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--danger); padding: 1.5rem;">Erreur : ${{err.message}}</td></tr>`;
-            }}
-        }}
+            } catch (err) {
+                tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--danger); padding: 1.5rem;">Erreur : ${err.message}</td></tr>`;
+            }
+        }
 
-        function handleSearch() {{
+        function handleSearch() {
             const searchInput = document.getElementById('searchInput');
             const q = (searchInput ? searchInput.value : '').toLowerCase().trim();
-            if (!q) {{
+            if (!q) {
                 renderLinks(allLinks);
                 return;
-            }}
-            const filtered = allLinks.filter(l => {{
+            }
+            const filtered = allLinks.filter(l => {
                 const fullUrl = (ORIGIN + '/' + l.slug).toLowerCase();
                 return (l.slug && l.slug.toLowerCase().includes(q)) ||
                        (l.label && l.label.toLowerCase().includes(q)) ||
                        (l.target_url && l.target_url.toLowerCase().includes(q)) ||
                        fullUrl.includes(q);
-            }});
+            });
             renderLinks(filtered);
-        }}
+        }
 
-        function clearSearch() {{
+        function clearSearch() {
             const searchInput = document.getElementById('searchInput');
-            if (searchInput) {{
+            if (searchInput) {
                 searchInput.value = '';
                 searchInput.focus();
-            }}
+            }
             renderLinks(allLinks);
-        }}
+        }
 
-        async function generateRandomSlug(e) {{
+        async function generateRandomSlug(e) {
             if (e) e.preventDefault();
             const btn = e ? e.target : null;
             const originalText = btn ? btn.innerText : '🎲 Aléatoire';
             if (btn) btn.innerText = '⏳...';
-            try {{
+            try {
                 const res = await apiFetch('/api/slug/generate');
                 if (!res.success) throw new Error(res.error);
                 const slug = res.data.slug;
                 document.getElementById('newSlug').value = slug;
                 showToast('Slug unique généré : ' + slug, 'success');
-            }} catch (err) {{
+            } catch (err) {
                 showToast('Erreur lors de la génération du slug : ' + err.message, 'error');
-            }} finally {{
+            } finally {
                 if (btn) btn.innerText = originalText;
-            }}
-        }}
+            }
+        }
 
-        async function handleCreateLink(e) {{
+        async function handleCreateLink(e) {
             e.preventDefault();
             const slug = document.getElementById('newSlug').value.trim();
             const label = document.getElementById('newLabel').value.trim();
             let target_url = document.getElementById('newTarget').value.trim();
             if (!target_url) target_url = activeDefaultUrl;
 
-            try {{
-                const res = await apiFetch('/api/links', {{
+            try {
+                const res = await apiFetch('/api/links', {
                     method: 'POST',
-                    headers: {{ 'Content-Type': 'application/json' }},
-                    body: JSON.stringify({{ slug, label, target_url }})
-                }});
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ slug, label, target_url })
+                });
                 if (!res.success) throw new Error(res.error);
                 showToast('Lien /' + slug + ' créé avec succès !', 'success');
                 document.getElementById('newSlug').value = '';
                 document.getElementById('newLabel').value = '';
                 document.getElementById('newTarget').value = '';
                 loadLinks();
-            }} catch (err) {{
+            } catch (err) {
                 showToast('Erreur lors de la création : ' + err.message, 'error');
-            }}
-        }}
+            }
+        }
 
-        async function showQrModal(slug) {{
+        async function showQrModal(slug) {
             lastFocusedElement = document.activeElement;
             document.getElementById('qrModalTitle').innerText = 'QR Code : /' + slug;
             const container = document.getElementById('qrSvgContainer');
             container.innerHTML = '<div style="text-align: center; color: #64748b; padding-top: 80px;">Chargement du QR code...</div>';
             document.getElementById('qrModal').classList.add('active');
 
-            try {{
+            try {
                 const res = await fetch('/api/qr/' + encodeURIComponent(slug));
                 const svgText = await res.text();
                 container.innerHTML = svgText;
-                const blob = new Blob([svgText], {{ type: 'image/svg+xml' }});
+                const blob = new Blob([svgText], { type: 'image/svg+xml' });
                 const dlBtn = document.getElementById('qrDownloadBtn');
                 dlBtn.href = URL.createObjectURL(blob);
                 dlBtn.download = slug + '-qr.svg';
                 dlBtn.focus();
-            }} catch (err) {{
+            } catch (err) {
                 container.innerHTML = '<div style="color: var(--danger);">Erreur de chargement</div>';
-            }}
-        }}
+            }
+        }
 
-        function closeQrModal() {{
+        function closeQrModal() {
             document.getElementById('qrModal').classList.remove('active');
-            if (lastFocusedElement) {{
+            if (lastFocusedElement) {
                 lastFocusedElement.focus();
                 lastFocusedElement = null;
-            }}
-        }}
+            }
+        }
 
-        function promptDeleteLink(slug) {{
+        function promptDeleteLink(slug) {
             lastFocusedElement = document.activeElement;
             slugToDelete = slug;
             document.getElementById('deleteSlugDisplay').innerText = '/' + slug;
             document.getElementById('deleteModal').classList.add('active');
             document.getElementById('confirmDeleteBtn').focus();
-        }}
+        }
 
-        function closeDeleteModal() {{
+        function closeDeleteModal() {
             document.getElementById('deleteModal').classList.remove('active');
             slugToDelete = null;
-            if (lastFocusedElement) {{
+            if (lastFocusedElement) {
                 lastFocusedElement.focus();
                 lastFocusedElement = null;
-            }}
-        }}
+            }
+        }
 
-        async function executeDelete() {{
+        async function executeDelete() {
             if (!slugToDelete) return;
             const btn = document.getElementById('confirmDeleteBtn');
             btn.disabled = true;
             btn.innerText = 'Suppression...';
-            try {{
-                const res = await apiFetch('/api/links/' + encodeURIComponent(slugToDelete), {{
+            try {
+                const res = await apiFetch('/api/links/' + encodeURIComponent(slugToDelete), {
                     method: 'DELETE'
-                }});
+                });
                 if (!res.success) throw new Error(res.error || 'Erreur inconnue');
                 showToast('Lien /' + slugToDelete + ' supprimé avec succès.', 'success');
                 closeDeleteModal();
                 loadLinks();
-            }} catch (err) {{
+            } catch (err) {
                 showToast('Erreur lors de la suppression : ' + err.message, 'error');
-            }} finally {{
+            } finally {
                 btn.disabled = false;
                 btn.innerText = 'Supprimer définitivement';
-            }}
-        }}
+            }
+        }
 
-        function escapeHtml(str) {{
+        function escapeHtml(str) {
             if (!str) return '';
             return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-        }}
+        }
 
         // Raccourcis clavier globaux ('/' pour recherche, 'Échap' pour réinitialiser / fermer, 'Cmd/Ctrl+Entrée' pour soumettre)
-        document.addEventListener('keydown', (e) => {{
-            if (e.key === 'Escape') {{
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
                 const search = document.getElementById('searchInput');
-                if (document.activeElement === search && search.value) {{
+                if (document.activeElement === search && search.value) {
                     clearSearch();
                     return;
-                }}
+                }
                 closeQrModal();
                 closeDeleteModal();
-            }} else if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {{
+            } else if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
                 e.preventDefault();
                 const search = document.getElementById('searchInput');
-                if (search) {{
+                if (search) {
                     search.focus();
                     search.select();
-                }}
-            }} else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {{
-                if (document.activeElement && document.activeElement.form) {{
+                }
+            } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                if (document.activeElement && document.activeElement.form) {
                     e.preventDefault();
                     document.activeElement.form.requestSubmit();
-                }}
-            }}
-        }});
+                }
+            }
+        });
 
-        window.addEventListener('click', (e) => {{
-            if (e.target.classList.contains('modal')) {{
+        window.addEventListener('click', (e) => {
+            if (e.target.classList.contains('modal')) {
                 closeQrModal();
                 closeDeleteModal();
-            }}
-        }});
+            }
+        });
 
         // Initialisation
         getToken();
@@ -1635,10 +1734,12 @@ fn serve_admin_dashboard(origin: &str) -> Result<Response> {
         loadLinks();
     </script>
 </body>
-</html>"#,
-        origin = origin,
-        DEFAULT_TARGET_URL = DEFAULT_TARGET_URL
-    );
+</html>"##;
+
+fn serve_admin_dashboard(origin: &str) -> Result<Response> {
+    let html = ADMIN_DASHBOARD_HTML
+        .replace("{{ORIGIN}}", origin)
+        .replace("{{DEFAULT_TARGET_URL}}", DEFAULT_TARGET_URL);
 
     let headers = Headers::new();
     headers.set("Content-Type", "text/html; charset=utf-8")?;
