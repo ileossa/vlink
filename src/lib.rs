@@ -1106,7 +1106,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>VLink — Administration &amp; Télémétrie</title>
     <style>
         :root {
@@ -1128,8 +1128,9 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
             background: var(--bg);
             color: var(--text);
-            padding: 1.5rem;
+            padding: max(1.25rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
             line-height: 1.5;
+            -webkit-text-size-adjust: 100%;
         }
         .container { max-width: 1200px; margin: 0 auto; }
         .tabular { font-variant-numeric: tabular-nums; }
@@ -1143,7 +1144,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             flex-wrap: wrap;
             gap: 1rem;
         }
-        h1 { font-size: 1.5rem; color: var(--primary); display: flex; align-items: center; gap: 0.5rem; }
+        h1 { font-size: clamp(1.25rem, 4vw, 1.5rem); color: var(--primary); display: flex; align-items: center; gap: 0.5rem; }
         .header-actions { display: flex; gap: 0.5rem; align-items: center; }
         .badge {
             padding: 3px 8px;
@@ -1161,7 +1162,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: 10px;
-            padding: 1.5rem;
+            padding: clamp(1rem, 3vw, 1.5rem);
             margin-bottom: 2rem;
             box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.2);
         }
@@ -1175,12 +1176,13 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
         label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 0.35rem; font-weight: 500; }
         input, select {
             width: 100%;
-            padding: 9px 12px;
+            padding: 10px 12px;
             background: #0f172a;
             border: 1px solid var(--border);
             border-radius: 6px;
             color: #fff;
-            font-size: 0.9rem;
+            font-size: 16px; /* Empêche le zoom automatique sur iOS */
+            box-sizing: border-box;
         }
         button:focus-visible, a.btn:focus-visible, a.btn-primary:focus-visible, input:focus-visible, select:focus-visible, details summary:focus-visible {
             outline: 2px solid var(--primary);
@@ -1198,10 +1200,12 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             font-size: 0.9rem;
             display: inline-flex;
             align-items: center;
+            justify-content: center;
             gap: 6px;
             text-decoration: none;
             box-sizing: border-box;
             vertical-align: middle;
+            touch-action: manipulation;
         }
         button:hover, a.btn:hover { background: #075985; color: #fff; text-decoration: none; }
         button.btn-primary, a.btn-primary {
@@ -1223,6 +1227,8 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
         .link-url { font-family: monospace; color: var(--primary); word-break: break-all; font-size: 0.82rem; }
         .target-url { color: var(--muted); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82rem; display: block; }
         .actions-cell { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+        .table-container { overflow-x: auto; border-radius: 6px; -webkit-overflow-scrolling: touch; }
+        .table-container:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
         .modal {
             display: none;
             position: fixed;
@@ -1231,7 +1237,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             z-index: 50;
             align-items: center;
             justify-content: center;
-            padding: 1rem;
+            padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
         }
         .modal.active { display: flex; }
         .modal-content {
@@ -1240,18 +1246,21 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             border-radius: 12px;
             max-width: 95vw;
             width: 480px;
+            max-height: calc(100vh - 2rem);
+            overflow-y: auto;
             padding: 1.5rem;
             box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5);
+            box-sizing: border-box;
         }
         .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
-        .modal-close { font-size: 1.5rem; background: none; border: none; color: var(--muted); cursor: pointer; padding: 0 4px; }
+        .modal-close { font-size: 1.5rem; background: none; border: none; color: var(--muted); cursor: pointer; padding: 4px 8px; min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
         .modal-close:hover { color: #fff; }
         .qr-box { display: flex; flex-direction: column; align-items: center; gap: 1rem; padding: 1.5rem 0; }
-        .qr-svg { background: #ffffff; padding: 1rem; border-radius: 8px; width: 220px; height: 220px; }
+        .qr-svg { background: #ffffff; padding: 1rem; border-radius: 8px; width: 220px; height: 220px; max-width: 100%; aspect-ratio: 1; box-sizing: border-box; }
         .toast {
             position: fixed;
-            bottom: 20px;
-            right: 20px;
+            bottom: max(20px, env(safe-area-inset-bottom));
+            right: max(20px, env(safe-area-inset-right));
             background: var(--primary-dark);
             color: white;
             padding: 10px 18px;
@@ -1264,12 +1273,155 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             transition: 0.25s;
             pointer-events: none;
             z-index: 100;
+            max-width: calc(100vw - 40px);
+            box-sizing: border-box;
         }
         .toast.show { opacity: 1; transform: translateY(0); }
         .toast.toast-error { background: var(--danger-dark); }
         .toast.toast-success { background: #15803d; }
-        .table-container { overflow-x: auto; border-radius: 6px; }
-        .table-container:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+        /* Adaptations pour écrans tactiles (Touch / Pointer Coarse) */
+        @media (pointer: coarse) {
+            button, a.btn, input, select {
+                min-height: 44px;
+            }
+            button.btn-sm, a.btn-sm {
+                min-height: 44px;
+                padding: 8px 14px;
+                font-size: 0.88rem;
+            }
+            .badge {
+                padding: 4px 10px;
+            }
+        }
+
+        /* Adaptations Mobile & Tablette (Transformation du tableau en cartes réactives) */
+        @media (max-width: 768px) {
+            header {
+                flex-direction: column;
+                align-items: stretch;
+                gap: 1rem;
+            }
+            .header-actions {
+                justify-content: flex-end;
+            }
+            .form-grid {
+                grid-template-columns: 1fr;
+                gap: 1.25rem;
+            }
+            .form-grid button[type="submit"] {
+                min-height: 48px;
+                font-size: 1rem;
+            }
+            #saveSettingsForm {
+                flex-direction: column;
+                align-items: stretch !important;
+            }
+            #saveSettingsBtn {
+                width: 100%;
+                min-height: 44px;
+            }
+            .table-container {
+                border: none;
+                overflow: visible;
+            }
+            table, thead, tbody, th, td, tr {
+                display: block;
+                width: 100%;
+            }
+            thead tr {
+                position: absolute;
+                top: -9999px;
+                left: -9999px;
+            }
+            tbody tr {
+                background: var(--surface);
+                border: 1px solid var(--border);
+                border-radius: 8px;
+                margin-bottom: 1rem;
+                padding: 1rem;
+                box-sizing: border-box;
+            }
+            tbody tr:hover { background: var(--surface); }
+            tbody tr.empty-state-row {
+                padding: 2rem 1rem;
+            }
+            td {
+                border: none;
+                padding: 0.6rem 0;
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                flex-wrap: wrap;
+                gap: 0.5rem;
+                border-bottom: 1px solid rgba(51, 65, 85, 0.4);
+                box-sizing: border-box;
+            }
+            tbody tr.empty-state-row td {
+                display: block;
+                border-bottom: none;
+                padding: 0;
+            }
+            tbody tr.empty-state-row td::before {
+                display: none !important;
+            }
+            td:last-child {
+                border-bottom: none;
+                padding-top: 0.75rem;
+            }
+            td::before {
+                content: attr(data-label);
+                font-weight: 600;
+                color: var(--muted);
+                font-size: 0.75rem;
+                text-transform: uppercase;
+                letter-spacing: 0.05em;
+                flex-shrink: 0;
+                margin-right: 0.5rem;
+            }
+            td[data-label="Actions"]::before {
+                display: none;
+            }
+            .actions-cell {
+                width: 100%;
+                display: flex;
+                flex-direction: row;
+                flex-wrap: wrap;
+                gap: 0.5rem;
+            }
+            .actions-cell .btn, .actions-cell button, .actions-cell a {
+                flex: 1 1 calc(33.333% - 0.5rem);
+                min-width: 90px;
+                justify-content: center;
+                min-height: 44px;
+                text-align: center;
+            }
+            .target-url {
+                max-width: 100%;
+                word-break: break-all;
+                white-space: normal;
+            }
+            .modal-content {
+                width: calc(100vw - 2rem);
+                max-width: 480px;
+                padding: 1.25rem;
+            }
+        }
+
+        @media (max-width: 480px) {
+            .actions-cell .btn, .actions-cell button, .actions-cell a {
+                flex: 1 1 100%;
+            }
+            .header-actions button {
+                width: 100%;
+                min-height: 44px;
+            }
+            .toast {
+                left: max(16px, env(safe-area-inset-left));
+                right: max(16px, env(safe-area-inset-right));
+                text-align: center;
+            }
+        }
     </style>
 </head>
 <body>
@@ -1292,7 +1444,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                     <div>
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
                             <label for="newSlug" style="margin-bottom: 0;">Identifiant court (slug) *</label>
-                            <button type="button" class="btn-secondary btn-sm" onclick="generateRandomSlug(event)" style="padding: 2px 8px; font-size: 0.75rem;" title="Générer un identifiant aléatoire disponible">Générer au hasard</button>
+                            <button type="button" class="btn-secondary btn-sm" onclick="generateRandomSlug(event)" style="padding: 4px 10px; font-size: 0.75rem;" title="Générer un identifiant aléatoire disponible">Générer au hasard</button>
                         </div>
                         <input type="text" id="newSlug" placeholder="ex: cv-2026, doc-projet" required pattern="[A-Za-z0-9_\-]+" />
                         <small style="color: var(--muted); font-size: 0.76rem; display: block; margin-top: 0.35rem;">Autorisé : lettres non accentuées, chiffres, tirets (-) et traits de soulignement (_).</small>
@@ -1323,8 +1475,8 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
 
                 <!-- Champ de recherche multi-critères avec raccourci '/' -->
                 <div style="display: flex; gap: 0.75rem; margin-bottom: 1rem; align-items: center; flex-wrap: wrap;">
-                    <input type="search" id="searchInput" placeholder="Rechercher par identifiant, description ou destination... (touche « / »)" oninput="handleSearch()" style="flex: 1; min-width: 260px;" />
-                    <button type="button" class="btn-secondary btn-sm" onclick="clearSearch()" aria-label="Effacer le filtre de recherche">Effacer la recherche</button>
+                    <input type="search" id="searchInput" placeholder="Rechercher par identifiant, description ou destination... (touche « / »)" oninput="handleSearch()" style="flex: 1 1 260px;" />
+                    <button type="button" class="btn-secondary btn-sm" onclick="clearSearch()" aria-label="Effacer le filtre de recherche" style="flex: 0 0 auto;">Effacer la recherche</button>
                 </div>
 
                 <div class="table-container" tabindex="0" role="region" aria-label="Tableau récapitulatif des liens courts et statistiques">
@@ -1340,7 +1492,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                             </tr>
                         </thead>
                         <tbody id="linksTableBody">
-                            <tr><td colspan="6" style="text-align: center; color: var(--muted); padding: 2rem;">Chargement des liens...</td></tr>
+                            <tr class="empty-state-row"><td colspan="6" style="text-align: center; color: var(--muted); padding: 2rem;">Chargement des liens...</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -1354,7 +1506,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                 </summary>
                 <p style="font-size: 0.84rem; color: var(--muted); margin: 0.75rem 0 1rem 0;">Cette adresse est utilisée pour rediriger les requêtes vers la racine du domaine (<code>/</code>) ainsi que les liens courts enregistrés sans URL de destination personnalisée.</p>
                 <form id="saveSettingsForm" onsubmit="handleSaveSettings(event)" style="display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap;">
-                    <div style="flex: 1; min-width: 280px;">
+                    <div style="flex: 1 1 280px;">
                         <label for="defaultTargetInput">URL de destination par défaut</label>
                         <input type="url" id="defaultTargetInput" required placeholder="{{DEFAULT_TARGET_URL}}" />
                     </div>
@@ -1374,9 +1526,9 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             <div class="qr-box">
                 <div id="qrSvgContainer" class="qr-svg"></div>
                 <p style="font-size: 0.8rem; color: var(--muted); text-align: center;">Fichier vectoriel SVG haute définition sans perte de qualité, adapté à l'impression, au web et aux documents Word.</p>
-                <div style="display: flex; gap: 0.5rem; width: 100%;">
-                    <a id="qrDownloadBtn" class="btn" style="flex: 1; text-align: center; justify-content: center;">Télécharger le SVG</a>
-                    <button class="btn-secondary" style="flex: 1; justify-content: center;" onclick="closeQrModal()">Fermer</button>
+                <div style="display: flex; gap: 0.5rem; width: 100%; flex-wrap: wrap;">
+                    <a id="qrDownloadBtn" class="btn" style="flex: 1 1 140px; text-align: center; justify-content: center; min-height: 44px;">Télécharger le SVG</a>
+                    <button class="btn-secondary" style="flex: 1 1 100px; justify-content: center; min-height: 44px;" onclick="closeQrModal()">Fermer</button>
                 </div>
             </div>
         </div>
@@ -1391,9 +1543,9 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             </div>
             <p style="margin: 1rem 0; color: #e2e8f0;">Voulez-vous supprimer définitivement le lien court <strong id="deleteSlugDisplay" style="color: var(--primary);"></strong> ?</p>
             <p style="font-size: 0.82rem; color: var(--muted); margin-bottom: 1.5rem;">Cette action est irréversible. L'ensemble de l'historique de clics et des données de télémétrie associées à cet identifiant sera définitivement effacé.</p>
-            <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
-                <button type="button" class="btn-secondary" onclick="closeDeleteModal()">Annuler</button>
-                <button type="button" id="confirmDeleteBtn" class="btn-danger" onclick="executeDelete()">Supprimer définitivement</button>
+            <div style="display: flex; gap: 0.5rem; justify-content: flex-end; flex-wrap: wrap;">
+                <button type="button" class="btn-secondary" onclick="closeDeleteModal()" style="min-height: 44px; flex: 1 1 100px;">Annuler</button>
+                <button type="button" id="confirmDeleteBtn" class="btn-danger" onclick="executeDelete()" style="min-height: 44px; flex: 1 1 160px;">Supprimer définitivement</button>
             </div>
         </div>
     </div>
@@ -1527,7 +1679,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                 const emptyMsg = isFiltered
                     ? 'Aucun lien ne correspond à votre recherche. Modifiez vos critères ou effacez le filtre.'
                     : 'Aucun lien court enregistré. Remplissez le formulaire ci-dessus pour créer votre premier lien.';
-                tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--muted); padding: 2.5rem 1rem;">${emptyMsg}</td></tr>`;
+                tbody.innerHTML = `<tr class="empty-state-row"><td colspan="6" style="text-align: center; color: var(--muted); padding: 2.5rem 1rem;">${emptyMsg}</td></tr>`;
                 return;
             }
 
@@ -1535,21 +1687,21 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                 const fullUrl = ORIGIN + '/' + l.slug;
                 const detailsUrl = '/admin/details/' + encodeURIComponent(l.slug);
                 return `<tr>
-                    <td>
+                    <td data-label="Lien court">
                         <strong style="color: var(--primary); font-size: 0.95rem;">/${escapeHtml(l.slug)}</strong>
-                        <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px;">
+                        <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                             <a href="${fullUrl}" target="_blank" class="link-url" aria-label="Tester le lien court /${escapeHtml(l.slug)} dans un nouvel onglet">${escapeHtml(fullUrl)}</a>
                             <button type="button" class="btn-secondary btn-sm" style="padding: 2px 7px; font-size: 0.72rem;" onclick="copyToClipboard('${fullUrl}', '${escapeHtml(l.slug)}')" aria-label="Copier le lien court /${escapeHtml(l.slug)}">Copier</button>
                         </div>
                     </td>
-                    <td>
+                    <td data-label="Description &amp; destination">
                         <div style="font-weight: 600; color: #e2e8f0;">${escapeHtml(l.label)}</div>
                         <span class="target-url" title="${escapeHtml(l.target_url)}">↳ ${escapeHtml(l.target_url)}</span>
                     </td>
-                    <td><span class="badge badge-human tabular" title="${l.human_clicks} clics de visiteurs réels">Visiteurs : ${l.human_clicks}</span></td>
-                    <td><span class="badge badge-bot tabular" title="${l.bot_clicks} requêtes de robots ou d'indexeurs">Robots : ${l.bot_clicks}</span></td>
-                    <td><span class="tabular" style="color: var(--muted); font-size: 0.8rem;">${l.created_at.replace('T', ' ').replace('Z', '')}</span></td>
-                    <td class="actions-cell">
+                    <td data-label="Visiteurs"><span class="badge badge-human tabular" title="${l.human_clicks} clics de visiteurs réels">Visiteurs : ${l.human_clicks}</span></td>
+                    <td data-label="Robots &amp; sondes"><span class="badge badge-bot tabular" title="${l.bot_clicks} requêtes de robots ou d'indexeurs">Robots : ${l.bot_clicks}</span></td>
+                    <td data-label="Date de création"><span class="tabular" style="color: var(--muted); font-size: 0.8rem;">${l.created_at.replace('T', ' ').replace('Z', '')}</span></td>
+                    <td data-label="Actions" class="actions-cell">
                         <a href="${detailsUrl}" class="btn-primary btn-sm" aria-label="Consulter les statistiques détaillées du lien /${escapeHtml(l.slug)}">Statistiques (${l.total_clicks})</a>
                         <button type="button" class="btn-secondary btn-sm" onclick="showQrModal('${escapeHtml(l.slug)}')" aria-label="Afficher le QR code pour le lien /${escapeHtml(l.slug)}">QR Code</button>
                         <button type="button" class="btn-danger btn-sm" onclick="promptDeleteLink('${escapeHtml(l.slug)}')" title="Supprimer ce lien" aria-label="Supprimer définitivement le lien court /${escapeHtml(l.slug)}">Supprimer</button>
@@ -1566,7 +1718,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                 allLinks = res.data || [];
                 handleSearch();
             } catch (err) {
-                tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--danger); padding: 1.5rem;">Impossible de charger les liens : ${err.message}</td></tr>`;
+                tbody.innerHTML = `<tr class="empty-state-row"><td colspan="6" style="text-align: center; color: var(--danger); padding: 1.5rem;">Impossible de charger les liens : ${err.message}</td></tr>`;
             }
         }
 
