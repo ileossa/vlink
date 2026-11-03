@@ -1107,7 +1107,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>VLink — Raccourcisseur d'URL &amp; Télémétrie</title>
+    <title>VLink — Administration &amp; Télémétrie</title>
     <style>
         :root {
             --bg: #0b1120;
@@ -1276,37 +1276,37 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
     <div class="container">
         <header>
             <div>
-                <h1>🔗 VLink</h1>
-                <p style="color: var(--muted); font-size: 0.85rem; margin-top: 4px;">Raccourcisseur d'URL haute performance &amp; télémétrie Cloudflare D1</p>
+                <h1>VLink</h1>
+                <p style="color: var(--muted); font-size: 0.85rem; margin-top: 4px;">Gestion des redirections courtes et analyse d'audience</p>
             </div>
             <div class="header-actions">
-                <button class="btn-secondary btn-sm" onclick="logout()" aria-label="Se déconnecter de l'administration">Déconnexion</button>
+                <button class="btn-secondary btn-sm" onclick="logout()" aria-label="Se déconnecter de la session d'administration">Déconnexion</button>
             </div>
         </header>
 
         <main>
-            <!-- Formulaire de création de lien (Position Hero prioritaire) -->
+            <!-- Formulaire de création de lien -->
             <div class="card">
-                <div class="card-title">➕ Créer un nouveau lien court</div>
+                <div class="card-title">Nouveau lien court</div>
                 <form id="createLinkForm" onsubmit="handleCreateLink(event)" class="form-grid">
                     <div>
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
-                            <label for="newSlug" style="margin-bottom: 0;">Slug *</label>
-                            <button type="button" class="btn-secondary btn-sm" onclick="generateRandomSlug(event)" style="padding: 2px 8px; font-size: 0.75rem;" title="Générer un slug aléatoire sans collision">🎲 Aléatoire</button>
+                            <label for="newSlug" style="margin-bottom: 0;">Identifiant court (slug) *</label>
+                            <button type="button" class="btn-secondary btn-sm" onclick="generateRandomSlug(event)" style="padding: 2px 8px; font-size: 0.75rem;" title="Générer un identifiant aléatoire disponible">Générer au hasard</button>
                         </div>
-                        <input type="text" id="newSlug" placeholder="ex: cv, doc ou Aléatoire" required pattern="[A-Za-z0-9_\-]+" />
-                        <small style="color: var(--muted); font-size: 0.76rem; display: block; margin-top: 0.35rem;">Lettres, chiffres, tirets (-) et underscores (_).</small>
+                        <input type="text" id="newSlug" placeholder="ex: cv-2026, doc-projet" required pattern="[A-Za-z0-9_\-]+" />
+                        <small style="color: var(--muted); font-size: 0.76rem; display: block; margin-top: 0.35rem;">Autorisé : lettres non accentuées, chiffres, tirets (-) et traits de soulignement (_).</small>
                     </div>
                     <div>
-                        <label for="newLabel">Libellé / Contexte *</label>
-                        <input type="text" id="newLabel" placeholder="ex: Mon CV / Portfolio" required />
+                        <label for="newLabel">Description ou contexte *</label>
+                        <input type="text" id="newLabel" placeholder="ex: Portfolio professionnel, Dossier de presse" required />
                     </div>
                     <div>
-                        <label for="newTarget">URL Cible (Optionnel)</label>
+                        <label for="newTarget">URL de destination (optionnelle)</label>
                         <input type="url" id="newTarget" placeholder="URL par défaut si non renseignée" />
                     </div>
                     <div>
-                        <button type="submit" class="btn-primary" style="width: 100%;">Créer le lien</button>
+                        <button type="submit" class="btn-primary" style="width: 100%;">Créer le lien court</button>
                     </div>
                 </form>
             </div>
@@ -1314,28 +1314,28 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             <!-- Liste des liens & Télémétrie -->
             <div class="card">
                 <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
-                    <span>📊 Liens actifs &amp; Télémétrie</span>
+                    <span>Liens actifs et statistiques</span>
                     <div style="display: flex; gap: 0.5rem; align-items: center;">
-                        <span id="linksCountBadge" class="badge badge-info tabular">0 lien</span>
-                        <button class="btn-secondary btn-sm" onclick="loadLinks()" aria-label="Actualiser la liste des liens">↻ Actualiser</button>
+                        <span id="linksCountBadge" class="badge badge-info tabular">0 lien enregistré</span>
+                        <button class="btn-secondary btn-sm" onclick="loadLinks()" aria-label="Actualiser la liste des liens">Actualiser</button>
                     </div>
                 </div>
 
                 <!-- Champ de recherche multi-critères avec raccourci '/' -->
                 <div style="display: flex; gap: 0.75rem; margin-bottom: 1rem; align-items: center; flex-wrap: wrap;">
-                    <input type="search" id="searchInput" placeholder="🔍 Filtrer par slug, libellé ou URL cible... (Raccourci : '/')" oninput="handleSearch()" style="flex: 1; min-width: 260px;" />
-                    <button type="button" class="btn-secondary btn-sm" onclick="clearSearch()" aria-label="Effacer le filtre de recherche">Effacer</button>
+                    <input type="search" id="searchInput" placeholder="Rechercher par identifiant, description ou destination... (touche « / »)" oninput="handleSearch()" style="flex: 1; min-width: 260px;" />
+                    <button type="button" class="btn-secondary btn-sm" onclick="clearSearch()" aria-label="Effacer le filtre de recherche">Effacer la recherche</button>
                 </div>
 
-                <div class="table-container" tabindex="0" role="region" aria-label="Tableau des liens et télémétrie">
+                <div class="table-container" tabindex="0" role="region" aria-label="Tableau récapitulatif des liens courts et statistiques">
                     <table>
                         <thead>
                             <tr>
-                                <th>Lien Court</th>
-                                <th>Libellé &amp; Cible</th>
-                                <th>Humains</th>
-                                <th>Scanners / Bots</th>
-                                <th>Création</th>
+                                <th>Lien court</th>
+                                <th>Description &amp; destination</th>
+                                <th>Visiteurs</th>
+                                <th>Robots &amp; sondes</th>
+                                <th>Date de création</th>
                                 <th>Actions</th>
                             </tr>
                         </thead>
@@ -1349,15 +1349,16 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             <!-- Configuration générale (URL cible par défaut repliable) -->
             <details class="card" style="margin-bottom: 2rem;">
                 <summary class="card-title" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; user-select: none;">
-                    <span>⚙️ Configuration générale (Redirection racine &amp; repli)</span>
-                    <span id="currentDefaultUrlBadge" class="badge badge-info" style="max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Chargement...</span>
+                    <span>Configuration de repli (redirection par défaut)</span>
+                    <span id="currentDefaultUrlBadge" class="badge badge-info" style="max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Chargement de l'URL...</span>
                 </summary>
-                <form id="saveSettingsForm" onsubmit="handleSaveSettings(event)" style="display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; margin-top: 1rem;">
+                <p style="font-size: 0.84rem; color: var(--muted); margin: 0.75rem 0 1rem 0;">Cette adresse est utilisée pour rediriger les requêtes vers la racine du domaine (<code>/</code>) ainsi que les liens courts enregistrés sans URL de destination personnalisée.</p>
+                <form id="saveSettingsForm" onsubmit="handleSaveSettings(event)" style="display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap;">
                     <div style="flex: 1; min-width: 280px;">
-                        <label for="defaultTargetInput">URL cible par défaut (Redirection racine <code>/</code> &amp; liens sans cible personnalisée)</label>
+                        <label for="defaultTargetInput">URL de destination par défaut</label>
                         <input type="url" id="defaultTargetInput" required placeholder="{{DEFAULT_TARGET_URL}}" />
                     </div>
-                    <button type="submit" id="saveSettingsBtn" class="btn-primary" style="padding: 9px 18px;">Enregistrer</button>
+                    <button type="submit" id="saveSettingsBtn" class="btn-primary" style="padding: 9px 18px;">Enregistrer la modification</button>
                 </form>
             </details>
         </main>
@@ -1367,14 +1368,14 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
     <div id="qrModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
         <div class="modal-content" style="max-width: 440px;">
             <div class="modal-header">
-                <h3 id="qrModalTitle" style="color: var(--primary);">QR Code Vectoriel (.SVG)</h3>
-                <button class="modal-close" onclick="closeQrModal()" aria-label="Fermer la boîte de dialogue QR Code">&times;</button>
+                <h3 id="qrModalTitle" style="color: var(--primary);">QR Code vectoriel</h3>
+                <button class="modal-close" onclick="closeQrModal()" aria-label="Fermer la boîte de dialogue">&times;</button>
             </div>
             <div class="qr-box">
                 <div id="qrSvgContainer" class="qr-svg"></div>
-                <p style="font-size: 0.8rem; color: var(--muted); text-align: center;">Format SVG vectoriel optimisé pour impression, CV et Microsoft Word.</p>
+                <p style="font-size: 0.8rem; color: var(--muted); text-align: center;">Fichier vectoriel SVG haute définition sans perte de qualité, adapté à l'impression, au web et aux documents Word.</p>
                 <div style="display: flex; gap: 0.5rem; width: 100%;">
-                    <a id="qrDownloadBtn" class="btn" style="flex: 1; text-align: center; justify-content: center;">Télécharger le .SVG</a>
+                    <a id="qrDownloadBtn" class="btn" style="flex: 1; text-align: center; justify-content: center;">Télécharger le SVG</a>
                     <button class="btn-secondary" style="flex: 1; justify-content: center;" onclick="closeQrModal()">Fermer</button>
                 </div>
             </div>
@@ -1385,11 +1386,11 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
     <div id="deleteModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
         <div class="modal-content" style="max-width: 480px;">
             <div class="modal-header">
-                <h3 id="deleteModalTitle" style="color: var(--danger);">🗑️ Supprimer le lien court</h3>
-                <button class="modal-close" onclick="closeDeleteModal()" aria-label="Fermer la boîte de dialogue de suppression">&times;</button>
+                <h3 id="deleteModalTitle" style="color: var(--danger);">Confirmer la suppression</h3>
+                <button class="modal-close" onclick="closeDeleteModal()" aria-label="Fermer la boîte de dialogue">&times;</button>
             </div>
-            <p style="margin: 1rem 0; color: #e2e8f0;">Êtes-vous sûr de vouloir supprimer définitivement le lien court <strong id="deleteSlugDisplay" style="color: var(--primary);"></strong> ?</p>
-            <p style="font-size: 0.82rem; color: var(--muted); margin-bottom: 1.5rem;">Cette action supprimera également tous les clics et métriques de télémétrie associés. Cette action est irréversible.</p>
+            <p style="margin: 1rem 0; color: #e2e8f0;">Voulez-vous supprimer définitivement le lien court <strong id="deleteSlugDisplay" style="color: var(--primary);"></strong> ?</p>
+            <p style="font-size: 0.82rem; color: var(--muted); margin-bottom: 1.5rem;">Cette action est irréversible. L'ensemble de l'historique de clics et des données de télémétrie associées à cet identifiant sera définitivement effacé.</p>
             <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
                 <button type="button" class="btn-secondary" onclick="closeDeleteModal()">Annuler</button>
                 <button type="button" id="confirmDeleteBtn" class="btn-danger" onclick="executeDelete()">Supprimer définitivement</button>
@@ -1397,7 +1398,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
         </div>
     </div>
 
-    <div id="toast" class="toast" role="status" aria-live="polite">Action effectuée avec succès</div>
+    <div id="toast" class="toast" role="status" aria-live="polite">Opération effectuée avec succès</div>
 
     <script>
         const ORIGIN = "{{ORIGIN}}";
@@ -1439,7 +1440,9 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
 
         function copyToClipboard(text, slug) {
             navigator.clipboard.writeText(text).then(() => {
-                showToast(slug ? 'Lien /' + slug + ' copié !' : 'Lien copié dans le presse-papier !', 'success');
+                showToast(slug ? 'Lien court /' + slug + ' copié dans le presse-papier.' : 'Lien copié dans le presse-papier.', 'success');
+            }).catch(() => {
+                showToast('Impossible d\'accéder au presse-papier.', 'error');
             });
         }
 
@@ -1453,13 +1456,20 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             const token = getToken();
             options.headers = options.headers || {};
             options.headers['Authorization'] = 'Bearer ' + token;
-            const res = await fetch(endpoint, options);
-            if (res.status === 401) {
-                showToast('Session expirée ou jeton ADMIN_TOKEN invalide.', 'error');
-                setTimeout(logout, 1500);
-                throw new Error('Unauthorized');
+            try {
+                const res = await fetch(endpoint, options);
+                if (res.status === 401) {
+                    showToast('Votre session a expiré ou le jeton administrateur est invalide.', 'error');
+                    setTimeout(logout, 1500);
+                    throw new Error('Unauthorized');
+                }
+                return await res.json();
+            } catch (err) {
+                if (err.message !== 'Unauthorized') {
+                    throw new Error(err.message || 'Erreur de communication avec le serveur.');
+                }
+                throw err;
             }
-            return res.json();
         }
 
         let allLinks = [];
@@ -1477,7 +1487,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                     if (badge) badge.innerText = activeDefaultUrl;
                 }
             } catch (err) {
-                console.error('Erreur chargement paramètres :', err);
+                console.error('Erreur lors du chargement des paramètres :', err);
             }
         }
 
@@ -1498,22 +1508,26 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                 if (!res.success) throw new Error(res.error);
                 activeDefaultUrl = res.data.default_target_url;
                 document.getElementById('currentDefaultUrlBadge').innerText = activeDefaultUrl;
-                showToast('URL cible par défaut mise à jour !', 'success');
+                showToast('URL de destination par défaut enregistrée avec succès.', 'success');
             } catch (err) {
-                showToast('Erreur lors de la sauvegarde : ' + err.message, 'error');
+                showToast('Erreur lors de l\'enregistrement : ' + err.message, 'error');
             } finally {
                 btn.disabled = false;
-                btn.innerText = 'Enregistrer';
+                btn.innerText = 'Enregistrer la modification';
             }
         }
 
         function renderLinks(links) {
             const tbody = document.getElementById('linksTableBody');
             const countBadge = document.getElementById('linksCountBadge');
-            if (countBadge) countBadge.innerText = links.length + (links.length > 1 ? ' liens' : ' lien');
+            if (countBadge) countBadge.innerText = links.length + (links.length > 1 ? ' liens enregistrés' : ' lien enregistré');
 
             if (!links || links.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--muted); padding: 2rem;">Aucun lien correspondant.</td></tr>';
+                const isFiltered = Boolean(document.getElementById('searchInput')?.value.trim());
+                const emptyMsg = isFiltered
+                    ? 'Aucun lien ne correspond à votre recherche. Modifiez vos critères ou effacez le filtre.'
+                    : 'Aucun lien court enregistré. Remplissez le formulaire ci-dessus pour créer votre premier lien.';
+                tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--muted); padding: 2.5rem 1rem;">${emptyMsg}</td></tr>`;
                 return;
             }
 
@@ -1532,13 +1546,13 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                         <div style="font-weight: 600; color: #e2e8f0;">${escapeHtml(l.label)}</div>
                         <span class="target-url" title="${escapeHtml(l.target_url)}">↳ ${escapeHtml(l.target_url)}</span>
                     </td>
-                    <td><span class="badge badge-human tabular">👤 ${l.human_clicks}</span></td>
-                    <td><span class="badge badge-bot tabular">🤖 ${l.bot_clicks}</span></td>
+                    <td><span class="badge badge-human tabular" title="${l.human_clicks} clics de visiteurs réels">Visiteurs : ${l.human_clicks}</span></td>
+                    <td><span class="badge badge-bot tabular" title="${l.bot_clicks} requêtes de robots ou d'indexeurs">Robots : ${l.bot_clicks}</span></td>
                     <td><span class="tabular" style="color: var(--muted); font-size: 0.8rem;">${l.created_at.replace('T', ' ').replace('Z', '')}</span></td>
                     <td class="actions-cell">
-                        <a href="${detailsUrl}" class="btn-primary btn-sm" aria-label="Consulter les détails et la télémétrie du lien /${escapeHtml(l.slug)}">📊 Détails (${l.total_clicks})</a>
+                        <a href="${detailsUrl}" class="btn-primary btn-sm" aria-label="Consulter les statistiques détaillées du lien /${escapeHtml(l.slug)}">Statistiques (${l.total_clicks})</a>
                         <button type="button" class="btn-secondary btn-sm" onclick="showQrModal('${escapeHtml(l.slug)}')" aria-label="Afficher le QR code pour le lien /${escapeHtml(l.slug)}">QR Code</button>
-                        <button type="button" class="btn-danger btn-sm" onclick="promptDeleteLink('${escapeHtml(l.slug)}')" title="Supprimer définitivement ce lien" aria-label="Supprimer le lien /${escapeHtml(l.slug)}">🗑️</button>
+                        <button type="button" class="btn-danger btn-sm" onclick="promptDeleteLink('${escapeHtml(l.slug)}')" title="Supprimer ce lien" aria-label="Supprimer définitivement le lien court /${escapeHtml(l.slug)}">Supprimer</button>
                     </td>
                 </tr>`;
             }).join('');
@@ -1552,7 +1566,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                 allLinks = res.data || [];
                 handleSearch();
             } catch (err) {
-                tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--danger); padding: 1.5rem;">Erreur : ${err.message}</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--danger); padding: 1.5rem;">Impossible de charger les liens : ${err.message}</td></tr>`;
             }
         }
 
@@ -1585,16 +1599,16 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
         async function generateRandomSlug(e) {
             if (e) e.preventDefault();
             const btn = e ? e.target : null;
-            const originalText = btn ? btn.innerText : '🎲 Aléatoire';
-            if (btn) btn.innerText = '⏳...';
+            const originalText = btn ? btn.innerText : 'Générer au hasard';
+            if (btn) btn.innerText = 'Génération...';
             try {
                 const res = await apiFetch('/api/slug/generate');
                 if (!res.success) throw new Error(res.error);
                 const slug = res.data.slug;
                 document.getElementById('newSlug').value = slug;
-                showToast('Slug unique généré : ' + slug, 'success');
+                showToast('Identifiant unique généré : /' + slug, 'success');
             } catch (err) {
-                showToast('Erreur lors de la génération du slug : ' + err.message, 'error');
+                showToast('Impossible de générer un identifiant aléatoire : ' + err.message, 'error');
             } finally {
                 if (btn) btn.innerText = originalText;
             }
@@ -1614,21 +1628,21 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                     body: JSON.stringify({ slug, label, target_url })
                 });
                 if (!res.success) throw new Error(res.error);
-                showToast('Lien /' + slug + ' créé avec succès !', 'success');
+                showToast('Lien court /' + slug + ' créé avec succès.', 'success');
                 document.getElementById('newSlug').value = '';
                 document.getElementById('newLabel').value = '';
                 document.getElementById('newTarget').value = '';
                 loadLinks();
             } catch (err) {
-                showToast('Erreur lors de la création : ' + err.message, 'error');
+                showToast('Échec de la création du lien : ' + err.message, 'error');
             }
         }
 
         async function showQrModal(slug) {
             lastFocusedElement = document.activeElement;
-            document.getElementById('qrModalTitle').innerText = 'QR Code : /' + slug;
+            document.getElementById('qrModalTitle').innerText = 'QR Code vectoriel — /' + slug;
             const container = document.getElementById('qrSvgContainer');
-            container.innerHTML = '<div style="text-align: center; color: #64748b; padding-top: 80px;">Chargement du QR code...</div>';
+            container.innerHTML = '<div style="text-align: center; color: #64748b; padding-top: 80px;">Génération du QR code en cours...</div>';
             document.getElementById('qrModal').classList.add('active');
 
             try {
@@ -1641,7 +1655,7 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
                 dlBtn.download = slug + '-qr.svg';
                 dlBtn.focus();
             } catch (err) {
-                container.innerHTML = '<div style="color: var(--danger);">Erreur de chargement</div>';
+                container.innerHTML = '<div style="color: var(--danger); text-align: center; padding-top: 80px;">Impossible de charger le QR code.</div>';
             }
         }
 
@@ -1674,17 +1688,17 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             if (!slugToDelete) return;
             const btn = document.getElementById('confirmDeleteBtn');
             btn.disabled = true;
-            btn.innerText = 'Suppression...';
+            btn.innerText = 'Suppression en cours...';
             try {
                 const res = await apiFetch('/api/links/' + encodeURIComponent(slugToDelete), {
                     method: 'DELETE'
                 });
                 if (!res.success) throw new Error(res.error || 'Erreur inconnue');
-                showToast('Lien /' + slugToDelete + ' supprimé avec succès.', 'success');
+                showToast('Le lien court /' + slugToDelete + ' a été définitivement supprimé.', 'success');
                 closeDeleteModal();
                 loadLinks();
             } catch (err) {
-                showToast('Erreur lors de la suppression : ' + err.message, 'error');
+                showToast('Impossible de supprimer le lien : ' + err.message, 'error');
             } finally {
                 btn.disabled = false;
                 btn.innerText = 'Supprimer définitivement';
