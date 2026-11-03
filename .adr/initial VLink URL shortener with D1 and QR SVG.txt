@@ -1,0 +1,70 @@
+  L'application de raccourcisseur d'URL VLink en Rust (WebAssembly) sur Cloudflare Workers avec Cloudflare D1 (SQLite) est
+  créée, configurée, vérifiée localement et prête pour GitHub Actions.
+  ──────
+  ### 1. Provisionnement Cloudflare D1 (effectué via MCP Cloudflare)
+
+  La base de données a été créée et migrée directement sur votre compte Cloudflare :
+
+  • Account ID : a09ce408f82badc3949493c2ec22703a
+  • Database Name : shrt-analytics-db
+  • Database UUID : cefa86c1-f857-4f50-856f-0ccf0df195e6
+  • Région : WEUR (Western Europe)
+  • Migration 0001_init.sql : Appliquée avec succès à distance (tables links, clicks, settings, index et liens de test cv et
+  test créés).
+  ──────
+  ### 2. Fichiers créés et configurés
+
+  • .gitignore : Exclusion de /target, /build, /node_modules, .wrangler, .env, .dev.vars.
+  • Cargo.toml : Package vlink en cdylib, dépendances worker = 0.8.5 (avec feature d1), serde,
+  serde_json, fast_qr (SVG vectoriel), sha2, hex, et profil [profile.release] optimisé pour Wasm (opt-level = "s",
+  lto = true, strip = true).
+  • wrangler.toml : Configuré avec workers_dev = true pour les tests immédiats en Phase 1, binding DB vers cefa86c1-
+  f857-4f50-856f-0ccf0df195e6, trigger cron mensuel pour le RGPD.
+  • 0001_init.sql & 0002_settings.sql : Schéma SQLite avec colonnes NOT NULL et DEFAULT, et table settings pour la configuration dynamique.
+  • lib.rs :
+      • Détection dynamique de l'origine (req.url()?).
+      • GET / : Redirection HTTP 302 vers l'URL par défaut configurable (par défaut https://www.vincent-lafosse.fr/).
+      • GET /admin : Protégé par ADMIN_TOKEN (ou dev-test-token par défaut). Sert le tableau de bord HTML/JS complet
+      (paramétrage général, création de liens, compteurs humains vs bots, inspection détaillée des 250 derniers clics, prévisualisation et
+      téléchargement du QR SVG).
+      • GET /api/links & POST /api/links : Gestion sécurisée des liens avec requêtes SQL protégées contre les NULL
+      via COALESCE.
+      • GET /api/settings & PUT /api/settings : Lecture et modification dynamique de l'URL cible par défaut dans la base D1.
+      • GET /api/stats/:slug : Télémétrie complète des clics.
+      • GET /api/qr/:slug : Génération vectorielle SVG à la volée avec fast_qr.
+      • GET /:slug et HEAD /:slug : Redirection 302 avec détection fine des scanners Word/Outlook/Bots, et
+      enregistrement direct et garanti dans Cloudflare D1.
+      • #[event(scheduled)] : Purge automatique des données de clics de plus de 12 mois.
+  • deploy.yml : Pipeline CI/CD GitHub Actions complète (formatage cargo fmt, linter clippy, compilation npm run build,
+  application des migrations D1 et déploiement via wrangler-action@v3).
+  ──────
+  ### 3. Vérification de la compilation locale
+
+  • cargo check --target wasm32-unknown-unknown : 100 % OK (0 erreur)
+  • cargo clippy --target wasm32-unknown-unknown -- -D warnings : 100 % OK (0 avertissement)
+  • cargo fmt --all -- --check : 100 % conforme
+  ──────
+  ### 4. Prochaines étapes : Secrets GitHub & Déploiement
+
+  #### A. Configurez les 4 secrets dans GitHub
+
+  Dans votre dépôt GitHub, allez dans Settings > Secrets and variables > Actions > New repository secret :
+
+  1. CLOUDFLARE_ACCOUNT_ID :
+    a09ce408f82badc3949493c2ec22703a
+
+  2. CLOUDFLARE_API_TOKEN :
+  Votre token API Cloudflare (avec permissions Workers Scripts: Edit et D1: Edit).
+  3. SHRT_ADMIN_TOKEN :
+  Le mot de passe secret pour protéger l'interface /admin (ex: une chaîne aléatoire ou mot de passe fort).
+  4. IP_HASH_SALT :
+  Une chaîne aléatoire pour saler le hachage SHA-256 RGPD des adresses IP.
+
+  #### B. Initialisez Git et poussez le code
+
+    git init
+    git branch -M main
+    git add .
+    git commit -m "feat: initial VLink URL shortener with D1 and QR SVG"
+    git remote add origin https://github.com/<votre-user>/<votre-repo>.git
+    git push -u origin main

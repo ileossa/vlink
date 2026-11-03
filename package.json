@@ -1,0 +1,15 @@
+{
+  "name": "vlink",
+  "version": "0.1.0",
+  "description": "VLink - Cloudflare Workers Rust URL shortener with D1 analytics and vector SVG QR codes",
+  "scripts": {
+    "build": "npx wasm-pack build --target web --out-dir build/worker && node scripts/ensure-shim.js",
+    "dev": "wrangler dev",
+    "dev:remote": "wrangler dev --remote",
+    "migrate:local": "wrangler d1 migrations apply shrt-analytics-db --local",
+    "migrate:remote": "wrangler d1 migrations apply shrt-analytics-db --remote"
+  },
+  "devDependencies": {
+    "wrangler": "^4.156.2"
+  }
+}

@@ -1,0 +1,24 @@
+name = "vlink"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-06-01"
+workers_dev = true
+
+# NOTE: Phase 2 - Décommenter pour configurer un domaine personnalisé Cloudflare
+# routes = [
+#   { pattern = "vlink.example.com", custom_domain = true }
+# ]
+
+[build]
+command = "npm run build"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "shrt-analytics-db"
+database_id = "cefa86c1-f857-4f50-856f-0ccf0df195e6"
+migrations_dir = "migrations"
+
+[vars]
+ANONYMIZE_RAW_IP = "false"
+
+[triggers]
+crons = ["0 3 1 * *"]
