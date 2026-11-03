@@ -6,7 +6,6 @@ use sha2::{Digest, Sha256};
 use worker::*;
 
 const DEFAULT_TARGET_URL: &str = "https://www.vincent-lafosse.fr/";
-const DEFAULT_DEV_TOKEN: &str = "dev-test-token";
 const DEFAULT_SALT: &str = "shrt-default-salt-2026";
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -71,6 +70,24 @@ pub struct UpdateLinkRequest {
     pub label: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct LoginRequest {
+    pub token: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AuthStatusResponse {
+    pub configured: bool,
+    pub authenticated: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LoginAttemptRecord {
+    pub ip_hash: String,
+    pub attempts: i64,
+    pub locked_until: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ApiResponse<T> {
     pub success: bool,
@@ -80,15 +97,118 @@ pub struct ApiResponse<T> {
     pub error: Option<String>,
 }
 
-fn check_auth(req: &Request, env: &Env) -> bool {
-    let expected = env
-        .var("ADMIN_TOKEN")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|_| DEFAULT_DEV_TOKEN.to_string());
+pub fn get_admin_token(env: &Env) -> Option<String> {
+    env.secret("ADMIN_TOKEN")
+        .map(|s| s.to_string())
+        .or_else(|_| env.var("ADMIN_TOKEN").map(|v| v.to_string()))
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+}
+
+pub fn constant_time_compare(a: &str, b: &str) -> bool {
+    let a_bytes = a.as_bytes();
+    let b_bytes = b.as_bytes();
+    if a_bytes.len() != b_bytes.len() {
+        return false;
+    }
+    let mut result = 0u8;
+    for (x, y) in a_bytes.iter().zip(b_bytes.iter()) {
+        result |= x ^ y;
+    }
+    result == 0
+}
+
+pub fn generate_session_id(salt: &str) -> String {
+    let mut hasher = Sha256::new();
+    #[cfg(target_arch = "wasm32")]
+    {
+        hasher.update(Date::now().to_string().as_bytes());
+        hasher.update(b"-session-");
+        hasher.update(salt.as_bytes());
+        hasher.update(Date::now().as_millis().to_string().as_bytes());
+        let rand_val = (js_sys::Math::random() * 4294967296.0) as u32;
+        hasher.update(rand_val.to_le_bytes());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::time::SystemTime;
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        hasher.update(nanos.to_le_bytes());
+        hasher.update(b"-session-");
+        hasher.update(salt.as_bytes());
+    }
+    hex::encode(hasher.finalize())
+}
+
+pub async fn check_login_rate_limit(ip_hash: &str, db: &D1Database) -> Result<Option<String>> {
+    let stmt = db.prepare(
+        "SELECT ip_hash, attempts, locked_until FROM login_attempts WHERE ip_hash = ? AND locked_until > strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
+    );
+    let res: Option<LoginAttemptRecord> = stmt.bind(&[ip_hash.into()])?.first(None).await?;
+    if let Some(record) = res {
+        if !record.locked_until.is_empty() {
+            return Ok(Some(record.locked_until));
+        }
+    }
+    Ok(None)
+}
+
+pub async fn record_login_failure(ip_hash: &str, db: &D1Database) -> Result<bool> {
+    let sql = r#"
+        INSERT INTO login_attempts (ip_hash, attempts, locked_until)
+        VALUES (?, 1, '')
+        ON CONFLICT(ip_hash) DO UPDATE SET
+            attempts = attempts + 1,
+            locked_until = CASE WHEN attempts + 1 >= 5 THEN strftime('%Y-%m-%dT%H:%M:%SZ', datetime('now', '+15 minutes')) ELSE '' END
+    "#;
+    let stmt = db.prepare(sql);
+    stmt.bind(&[ip_hash.into()])?.run().await?;
+
+    let check_stmt = db.prepare("SELECT attempts >= 5 as is_locked FROM login_attempts WHERE ip_hash = ?");
+    if let Ok(Some(res)) = check_stmt.bind(&[ip_hash.into()])?.first::<i64>(Some("is_locked")).await {
+        return Ok(res == 1);
+    }
+    Ok(false)
+}
+
+pub async fn reset_login_attempts(ip_hash: &str, db: &D1Database) -> Result<()> {
+    let stmt = db.prepare("DELETE FROM login_attempts WHERE ip_hash = ?");
+    stmt.bind(&[ip_hash.into()])?.run().await?;
+    Ok(())
+}
+
+pub async fn create_session(session_id: &str, db: &D1Database) -> Result<()> {
+    let sql = "INSERT INTO sessions (session_id, expires_at) VALUES (?, strftime('%Y-%m-%dT%H:%M:%SZ', datetime('now', '+1 day')))";
+    let stmt = db.prepare(sql);
+    stmt.bind(&[session_id.into()])?.run().await?;
+    Ok(())
+}
+
+pub async fn validate_session(session_id: &str, db: &D1Database) -> Result<bool> {
+    let sql = "SELECT COUNT(*) as cnt FROM sessions WHERE session_id = ? AND expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now')";
+    let stmt = db.prepare(sql);
+    let count = stmt.bind(&[session_id.into()])?.first::<i64>(Some("cnt")).await?.unwrap_or(0);
+    Ok(count > 0)
+}
+
+pub async fn delete_session(session_id: &str, db: &D1Database) -> Result<()> {
+    let stmt = db.prepare("DELETE FROM sessions WHERE session_id = ?");
+    stmt.bind(&[session_id.into()])?.run().await?;
+    Ok(())
+}
+
+async fn check_auth(req: &Request, env: &Env) -> bool {
+    let admin_token = match get_admin_token(env) {
+        Some(t) => t,
+        None => return false,
+    };
 
     if let Ok(Some(auth_val)) = req.headers().get("Authorization") {
         if let Some(token) = auth_val.strip_prefix("Bearer ") {
-            if token.trim() == expected {
+            if constant_time_compare(token.trim(), &admin_token) {
                 return true;
             }
         }
@@ -98,17 +218,13 @@ fn check_auth(req: &Request, env: &Env) -> bool {
         for cookie in cookie_val.split(';') {
             let mut parts = cookie.trim().splitn(2, '=');
             if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
-                if k == "admin_token" && v == expected {
-                    return true;
+                if k == "admin_session" && !v.is_empty() {
+                    if let Ok(db) = env.d1("DB") {
+                        if let Ok(true) = validate_session(v, &db).await {
+                            return true;
+                        }
+                    }
                 }
-            }
-        }
-    }
-
-    if let Ok(url) = req.url() {
-        for (k, v) in url.query_pairs() {
-            if k == "token" && v == expected {
-                return true;
             }
         }
     }
@@ -295,18 +411,125 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
             Response::redirect(Url::parse(&default_url)?)
         })
         .get_async("/admin", |req, ctx| async move {
-            if !check_auth(&req, &ctx.env) {
-                return serve_admin_login_page();
+            let is_configured = get_admin_token(&ctx.env).is_some();
+            if !check_auth(&req, &ctx.env).await {
+                return serve_admin_login_page(is_configured);
             }
             let origin = req.url()?.origin().ascii_serialization();
             serve_admin_dashboard(&origin)
         })
-        .get_async("/api/settings", |req, ctx| async move {
-            if !check_auth(&req, &ctx.env) {
+        .post_async("/api/auth/login", |mut req, ctx| async move {
+            let payload = match req.json::<LoginRequest>().await {
+                Ok(p) => p,
+                Err(_) => return Ok(Response::from_json(&ApiResponse::<()> {
+                    success: false,
+                    data: None,
+                    error: Some("Données de requête invalides.".into()),
+                })?.with_status(400)),
+            };
+
+            let admin_token = match get_admin_token(&ctx.env) {
+                Some(t) => t,
+                None => return Ok(Response::from_json(&ApiResponse::<()> {
+                    success: false,
+                    data: None,
+                    error: Some("La variable secrète ADMIN_TOKEN n'est pas encore configurée sur Cloudflare Workers.".into()),
+                })?.with_status(503)),
+            };
+
+            let client_ip = req.headers().get("CF-Connecting-IP")
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "127.0.0.1".into());
+            let ip_hash = compute_hash(&client_ip, DEFAULT_SALT);
+            let db = ctx.env.d1("DB")?;
+
+            if let Ok(Some(locked_until)) = check_login_rate_limit(&ip_hash, &db).await {
                 return Ok(Response::from_json(&ApiResponse::<()> {
                     success: false,
                     data: None,
-                    error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou manquant.".into()),
+                    error: Some(format!("Trop de tentatives infructueuses. Accès temporairement verrouillé jusqu'à {}.", locked_until)),
+                })?.with_status(429));
+            }
+
+            if constant_time_compare(payload.token.trim(), &admin_token) {
+                let _ = reset_login_attempts(&ip_hash, &db).await;
+                let session_id = generate_session_id(DEFAULT_SALT);
+                let _ = create_session(&session_id, &db).await;
+
+                let headers = Headers::new();
+                headers.set("Content-Type", "application/json; charset=utf-8")?;
+                let is_https = req.url()?.scheme() == "https";
+                let secure_attr = if is_https { "; Secure" } else { "" };
+                let cookie = format!(
+                    "admin_session={}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400{}",
+                    session_id, secure_attr
+                );
+                headers.set("Set-Cookie", &cookie)?;
+
+                Ok(Response::ok(serde_json::to_string(&ApiResponse {
+                    success: true,
+                    data: Some("Connexion réussie."),
+                    error: None,
+                })?)?.with_headers(headers))
+            } else {
+                let is_locked = record_login_failure(&ip_hash, &db).await.unwrap_or(false);
+                let status = if is_locked { 429 } else { 401 };
+                let error_msg = if is_locked {
+                    "Mot de passe incorrect. 5 tentatives échouées : votre accès est temporairement verrouillé pendant 15 minutes."
+                } else {
+                    "Mot de passe d'administration incorrect."
+                };
+
+                Ok(Response::from_json(&ApiResponse::<()> {
+                    success: false,
+                    data: None,
+                    error: Some(error_msg.into()),
+                })?.with_status(status))
+            }
+        })
+        .post_async("/api/auth/logout", |req, ctx| async move {
+            if let Ok(Some(cookie_val)) = req.headers().get("Cookie") {
+                for cookie in cookie_val.split(';') {
+                    let mut parts = cookie.trim().splitn(2, '=');
+                    if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
+                        if k == "admin_session" && !v.is_empty() {
+                            if let Ok(db) = ctx.env.d1("DB") {
+                                let _ = delete_session(v, &db).await;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let headers = Headers::new();
+            headers.set("Content-Type", "application/json; charset=utf-8")?;
+            let is_https = req.url()?.scheme() == "https";
+            let secure_attr = if is_https { "; Secure" } else { "" };
+            let cookie = format!("admin_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}", secure_attr);
+            headers.set("Set-Cookie", &cookie)?;
+
+            Ok(Response::ok(serde_json::to_string(&ApiResponse {
+                success: true,
+                data: Some("Déconnexion réussie."),
+                error: None,
+            })?)?.with_headers(headers))
+        })
+        .get_async("/api/auth/status", |req, ctx| async move {
+            let configured = get_admin_token(&ctx.env).is_some();
+            let authenticated = check_auth(&req, &ctx.env).await;
+            Response::from_json(&ApiResponse {
+                success: true,
+                data: Some(AuthStatusResponse { configured, authenticated }),
+                error: None,
+            })
+        })
+        .get_async("/api/settings", |req, ctx| async move {
+            if !check_auth(&req, &ctx.env).await {
+                return Ok(Response::from_json(&ApiResponse::<()> {
+                    success: false,
+                    data: None,
+                    error: Some("Non autorisé. Authentification requise ou session expirée.".into()),
                 })?
                 .with_status(401));
             }
@@ -321,11 +544,11 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
             })
         })
         .put_async("/api/settings", |mut req, ctx| async move {
-            if !check_auth(&req, &ctx.env) {
+            if !check_auth(&req, &ctx.env).await {
                 return Ok(Response::from_json(&ApiResponse::<()> {
                     success: false,
                     data: None,
-                    error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou manquant.".into()),
+                    error: Some("Non autorisé. Authentification requise ou session expirée.".into()),
                 })?
                 .with_status(401));
             }
@@ -384,11 +607,11 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
             }
         })
         .get_async("/api/slug/generate", |req, ctx| async move {
-            if !check_auth(&req, &ctx.env) {
+            if !check_auth(&req, &ctx.env).await {
                 return Ok(Response::from_json(&ApiResponse::<()> {
                     success: false,
                     data: None,
-                    error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou manquant.".into()),
+                    error: Some("Non autorisé. Authentification requise ou session expirée.".into()),
                 })?
                 .with_status(401));
             }
@@ -409,11 +632,11 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
             }
         })
         .get_async("/api/links", |req, ctx| async move {
-            if !check_auth(&req, &ctx.env) {
+            if !check_auth(&req, &ctx.env).await {
                 return Ok(Response::from_json(&ApiResponse::<()> {
                     success: false,
                     data: None,
-                    error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou manquant.".into()),
+                    error: Some("Non autorisé. Authentification requise ou session expirée.".into()),
                 })?
                 .with_status(401));
             }
@@ -442,11 +665,11 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
             })
         })
         .post_async("/api/links", |mut req, ctx| async move {
-            if !check_auth(&req, &ctx.env) {
+            if !check_auth(&req, &ctx.env).await {
                 return Ok(Response::from_json(&ApiResponse::<()> {
                     success: false,
                     data: None,
-                    error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou manquant.".into()),
+                    error: Some("Non autorisé. Authentification requise ou session expirée.".into()),
                 })?
                 .with_status(401));
             }
@@ -526,11 +749,11 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
             }
         })
         .get_async("/api/stats/:slug", |req, ctx| async move {
-            if !check_auth(&req, &ctx.env) {
+            if !check_auth(&req, &ctx.env).await {
                 return Ok(Response::from_json(&ApiResponse::<()> {
                     success: false,
                     data: None,
-                    error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou manquant.".into()),
+                    error: Some("Non autorisé. Authentification requise ou session expirée.".into()),
                 })?
                 .with_status(401));
             }
@@ -625,8 +848,9 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
             Ok(Response::ok(svg)?.with_headers(headers))
         })
         .get_async("/admin/details/:slug", |req, ctx| async move {
-            if !check_auth(&req, &ctx.env) {
-                return serve_admin_login_page();
+            let is_configured = get_admin_token(&ctx.env).is_some();
+            if !check_auth(&req, &ctx.env).await {
+                return serve_admin_login_page(is_configured);
             }
             let slug = match ctx.param("slug") {
                 Some(s) => s.to_string(),
@@ -828,11 +1052,11 @@ async fn handle_redirect_and_tracking(
 }
 
 async fn handle_get_link(req: Request, ctx: RouteContext<Context>) -> Result<Response> {
-    if !check_auth(&req, &ctx.env) {
+    if !check_auth(&req, &ctx.env).await {
         return Ok(Response::from_json(&ApiResponse::<()> {
             success: false,
             data: None,
-            error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou manquant.".into()),
+            error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou session expirée.".into()),
         })?
         .with_status(401));
     }
@@ -876,11 +1100,11 @@ async fn handle_get_link(req: Request, ctx: RouteContext<Context>) -> Result<Res
 }
 
 async fn handle_update_link(mut req: Request, ctx: RouteContext<Context>) -> Result<Response> {
-    if !check_auth(&req, &ctx.env) {
+    if !check_auth(&req, &ctx.env).await {
         return Ok(Response::from_json(&ApiResponse::<()> {
             success: false,
             data: None,
-            error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou manquant.".into()),
+            error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou session expirée.".into()),
         })?
         .with_status(401));
     }
@@ -973,11 +1197,11 @@ async fn handle_update_link(mut req: Request, ctx: RouteContext<Context>) -> Res
 }
 
 async fn handle_delete_link(req: Request, ctx: RouteContext<Context>) -> Result<Response> {
-    if !check_auth(&req, &ctx.env) {
+    if !check_auth(&req, &ctx.env).await {
         return Ok(Response::from_json(&ApiResponse::<()> {
             success: false,
             data: None,
-            error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou manquant.".into()),
+            error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou session expirée.".into()),
         })?
         .with_status(401));
     }
@@ -1042,60 +1266,233 @@ async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     }
 }
 
-fn serve_admin_login_page() -> Result<Response> {
-    let html = r#"<!DOCTYPE html>
+fn serve_admin_login_page(is_configured: bool) -> Result<Response> {
+    let content = if !is_configured {
+        r#"
+        <div class="alert warning" role="alert">
+            <div class="alert-title">⚠️ Configuration Requise</div>
+            <p>La variable secrète <code>ADMIN_TOKEN</code> n'est pas encore configurée sur votre Cloudflare Worker.</p>
+            <p style="margin-top: 0.75rem;">Pour configurer votre jeton d'accès sécurisé sans redéployer, exécutez dans votre terminal :</p>
+            <pre class="terminal-cmd">npx wrangler secret put ADMIN_TOKEN</pre>
+            <p style="margin-top: 0.75rem; font-size: 0.85rem; color: var(--muted);">Une fois le secret enregistré chez Cloudflare, rechargez cette page pour vous connecter.</p>
+        </div>
+        <button type="button" class="btn" onclick="window.location.reload()" style="margin-top: 0.5rem;">🔄 Recharger la page</button>
+        "#
+    } else {
+        r#"
+        <p style="margin-bottom: 1.25rem;">Veuillez saisir votre jeton <code>ADMIN_TOKEN</code> pour ouvrir une session sécurisée.</p>
+        <div id="loginError" class="alert error" style="display: none;" role="alert"></div>
+        <form onsubmit="handleLogin(event)" id="loginForm">
+            <div class="form-group">
+                <label for="token">Jeton d'administration</label>
+                <input type="password" id="token" name="token" placeholder="Saisissez votre ADMIN_TOKEN..." required autofocus autocomplete="current-password" />
+            </div>
+            <button type="submit" id="submitBtn" class="btn">Se connecter</button>
+        </form>
+        "#
+    };
+
+    let script = if is_configured {
+        r#"
+        async function handleLogin(e) {
+            e.preventDefault();
+            const btn = document.getElementById('submitBtn');
+            const errBox = document.getElementById('loginError');
+            const tokenInput = document.getElementById('token');
+            const token = tokenInput.value.trim();
+            if (!token) return;
+
+            btn.disabled = true;
+            btn.innerText = 'Connexion en cours...';
+            errBox.style.display = 'none';
+
+            try {
+                const res = await fetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ token: token })
+                });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    window.location.href = '/admin';
+                } else {
+                    errBox.innerText = data.error || 'Accès refusé. Jeton invalide.';
+                    errBox.style.display = 'block';
+                    btn.disabled = false;
+                    btn.innerText = 'Se connecter';
+                    tokenInput.select();
+                }
+            } catch (err) {
+                errBox.innerText = 'Erreur réseau ou service momentanément indisponible.';
+                errBox.style.display = 'block';
+                btn.disabled = false;
+                btn.innerText = 'Se connecter';
+            }
+        }
+        "#
+    } else {
+        ""
+    };
+
+    let html = format!(r#"<!DOCTYPE html>
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Administration — Connexion</title>
+    <title>VLink — Connexion Administration</title>
     <style>
-        :root {
-            --bg: #0f172a;
+        :root {{
+            --bg: #0b1120;
             --surface: #1e293b;
             --border: #334155;
             --primary: #38bdf8;
-            --primary-dark: #0369a1;
+            --primary-dark: #0284c7;
             --muted: #94a3b8;
-        }
-        * { box-sizing: border-box; }
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: var(--bg); color: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 1.5rem; }
-        .card { background: var(--surface); border: 1px solid var(--border); padding: 2rem; border-radius: 12px; width: 100%; max-width: 400px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); }
-        h1 { font-size: 1.4rem; margin-top: 0; color: var(--primary); text-align: center; }
-        p { font-size: 0.9rem; color: var(--muted); text-align: center; }
-        label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.4rem; }
-        input[type="password"] { width: 100%; padding: 10px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; margin-bottom: 1.25rem; font-size: 1rem; }
-        input:focus-visible, button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-        button { width: 100%; padding: 10px; background: var(--primary-dark); color: white; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; transition: background 0.2s; font-size: 1rem; }
-        button:hover { background: #075985; }
-        .hint { font-size: 0.8rem; color: var(--muted); margin-top: 1.25rem; text-align: center; }
+            --danger: #ef4444;
+            --danger-bg: rgba(239, 68, 68, 0.15);
+            --warning: #f59e0b;
+            --warning-bg: rgba(245, 158, 11, 0.15);
+        }}
+        * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+        body {{
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: var(--bg);
+            color: #f8fafc;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 1.5rem;
+            line-height: 1.5;
+        }}
+        .card {{
+            background: var(--surface);
+            border: 1px solid var(--border);
+            padding: 2.25rem 2rem;
+            border-radius: 14px;
+            width: 100%;
+            max-width: 440px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+        }}
+        .logo-header {{
+            text-align: center;
+            margin-bottom: 1.5rem;
+        }}
+        .logo-header h1 {{
+            font-size: 1.5rem;
+            color: #fff;
+            margin-bottom: 0.35rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+        }}
+        .logo-header p {{
+            font-size: 0.9rem;
+            color: var(--muted);
+        }}
+        .form-group {{
+            margin-bottom: 1.25rem;
+        }}
+        label {{
+            display: block;
+            font-size: 0.85rem;
+            font-weight: 500;
+            color: #cbd5e1;
+            margin-bottom: 0.5rem;
+        }}
+        input[type="password"] {{
+            width: 100%;
+            padding: 12px 14px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: #0f172a;
+            color: #fff;
+            font-size: 0.95rem;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }}
+        input[type="password"]:focus {{
+            outline: none;
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
+        }}
+        .btn {{
+            width: 100%;
+            padding: 12px;
+            background: var(--primary-dark);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-weight: 600;
+            font-size: 0.95rem;
+            cursor: pointer;
+            transition: background 0.2s, opacity 0.2s;
+        }}
+        .btn:hover:not(:disabled) {{
+            background: #0369a1;
+        }}
+        .btn:disabled {{
+            opacity: 0.6;
+            cursor: not-allowed;
+        }}
+        .alert {{
+            border-radius: 8px;
+            padding: 1rem;
+            font-size: 0.875rem;
+            margin-bottom: 1.25rem;
+        }}
+        .alert.error {{
+            background: var(--danger-bg);
+            border: 1px solid rgba(239, 68, 68, 0.35);
+            color: #fca5a5;
+        }}
+        .alert.warning {{
+            background: var(--warning-bg);
+            border: 1px solid rgba(245, 158, 11, 0.35);
+            color: #fde68a;
+            text-align: left;
+        }}
+        .alert-title {{
+            font-size: 1rem;
+            font-weight: 700;
+            margin-bottom: 0.4rem;
+            color: #fbbf24;
+        }}
+        .terminal-cmd {{
+            margin-top: 0.5rem;
+            background: #020617;
+            border: 1px solid #334155;
+            padding: 0.6rem 0.8rem;
+            border-radius: 6px;
+            font-family: monospace;
+            font-size: 0.85rem;
+            color: #38bdf8;
+            overflow-x: auto;
+            user-select: all;
+        }}
+        code {{
+            background: rgba(255,255,255,0.08);
+            padding: 0.15rem 0.35rem;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 0.85em;
+        }}
     </style>
 </head>
 <body>
     <main class="card">
-        <h1>🔐 Accès Administration</h1>
-        <p>Veuillez saisir votre jeton <code>ADMIN_TOKEN</code> pour accéder au tableau de bord.</p>
-        <form onsubmit="handleLogin(event)">
-            <label for="token">Jeton d'administration</label>
-            <input type="password" id="token" placeholder="Jeton d'administration..." required autofocus />
-            <button type="submit">Se connecter</button>
-        </form>
-        <div class="hint">Jeton de test en environnement local : <code>dev-test-token</code></div>
+        <div class="logo-header">
+            <h1>🔐 VLink Administration</h1>
+            <p>Portail d'administration sécurisé</p>
+        </div>
+        {content}
     </main>
     <script>
-        function handleLogin(e) {
-            e.preventDefault();
-            const token = document.getElementById('token').value.trim();
-            if (token) {
-                sessionStorage.setItem('admin_token', token);
-                const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
-                document.cookie = "admin_token=" + encodeURIComponent(token) + "; path=/; SameSite=Strict" + secureFlag;
-                window.location.href = '/admin';
-            }
-        }
+        {script}
     </script>
 </body>
-</html>"#;
+</html>"#, content = content, script = script);
 
     let headers = Headers::new();
     headers.set("Content-Type", "text/html; charset=utf-8")?;
@@ -1556,27 +1953,12 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
         const ORIGIN = "{{ORIGIN}}";
         let lastFocusedElement = null;
 
-        function getToken() {
-            const urlParams = new URLSearchParams(window.location.search);
-            const paramToken = urlParams.get('token');
-            const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
-            if (paramToken) {
-                sessionStorage.setItem('admin_token', paramToken);
-                document.cookie = 'admin_token=' + encodeURIComponent(paramToken) + '; path=/; SameSite=Strict' + secureFlag;
-                window.history.replaceState(null, '', window.location.pathname);
-                return paramToken;
-            }
-            const sessionToken = sessionStorage.getItem('admin_token');
-            if (sessionToken) return sessionToken;
-
-            const match = document.cookie.match(/(?:^|;\s*)admin_token=([^;]+)/);
-            if (match && match[1]) {
-                const cookieToken = decodeURIComponent(match[1]);
-                sessionStorage.setItem('admin_token', cookieToken);
-                return cookieToken;
-            }
-
-            return 'dev-test-token';
+        function logout() {
+            fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
+                .finally(() => {
+                    sessionStorage.removeItem('admin_token');
+                    window.location.href = '/admin';
+                });
         }
 
         let toastTimeout = null;
@@ -1598,21 +1980,18 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
             });
         }
 
-        function logout() {
-            sessionStorage.removeItem('admin_token');
-            document.cookie = 'admin_token=; path=/; max-age=0';
-            window.location.href = '/admin';
-        }
-
         async function apiFetch(endpoint, options = {}) {
-            const token = getToken();
-            options.headers = options.headers || {};
-            options.headers['Authorization'] = 'Bearer ' + token;
+            options.credentials = 'same-origin';
+            const legacyToken = sessionStorage.getItem('admin_token');
+            if (legacyToken) {
+                options.headers = options.headers || {};
+                options.headers['Authorization'] = 'Bearer ' + legacyToken;
+            }
             try {
                 const res = await fetch(endpoint, options);
                 if (res.status === 401) {
                     showToast('Votre session a expiré ou le jeton administrateur est invalide.', 'error');
-                    setTimeout(logout, 1500);
+                    setTimeout(() => { window.location.href = '/admin'; }, 1500);
                     throw new Error('Unauthorized');
                 }
                 return await res.json();
@@ -1895,7 +2274,6 @@ const ADMIN_DASHBOARD_HTML: &str = r##"<!DOCTYPE html>
         });
 
         // Initialisation
-        getToken();
         loadSettings();
         loadLinks();
     </script>
@@ -2153,30 +2531,6 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
         let currentLink = null;
         let lastFocusedElement = null;
 
-        function getToken() {{
-            const urlParams = new URLSearchParams(window.location.search);
-            const paramToken = urlParams.get('token');
-            const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
-            if (paramToken) {{
-                sessionStorage.setItem('admin_token', paramToken);
-                document.cookie = 'admin_token=' + encodeURIComponent(paramToken) + '; path=/; SameSite=Strict' + secureFlag;
-                window.history.replaceState(null, '', window.location.pathname);
-                return paramToken;
-            }}
-            const sessionToken = sessionStorage.getItem('admin_token');
-            if (sessionToken) return sessionToken;
-
-            // Lecture du cookie pour sessions multi-onglets
-            const match = document.cookie.match(/(?:^|;\s*)admin_token=([^;]+)/);
-            if (match && match[1]) {{
-                const cookieToken = decodeURIComponent(match[1]);
-                sessionStorage.setItem('admin_token', cookieToken);
-                return cookieToken;
-            }}
-
-            return 'dev-test-token';
-        }}
-
         let toastTimeout = null;
         function showToast(msg, type = 'info') {{
             const t = document.getElementById('toast');
@@ -2196,12 +2550,15 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
         }}
 
         async function apiFetch(endpoint, options = {{}}) {{
-            const token = getToken();
-            options.headers = options.headers || {{}};
-            options.headers['Authorization'] = 'Bearer ' + token;
+            options.credentials = 'same-origin';
+            const legacyToken = sessionStorage.getItem('admin_token');
+            if (legacyToken) {{
+                options.headers = options.headers || {{}};
+                options.headers['Authorization'] = 'Bearer ' + legacyToken;
+            }}
             const res = await fetch(endpoint, options);
             if (res.status === 401) {{
-                showToast('Session expirée ou jeton ADMIN_TOKEN invalide.', 'error');
+                showToast('Votre session a expiré. Redirection vers la page de connexion...', 'error');
                 setTimeout(() => {{ window.location.href = '/admin'; }}, 1500);
                 throw new Error('Unauthorized');
             }}
@@ -2552,7 +2909,6 @@ fn serve_slug_details_page(origin: &str, slug: &str) -> Result<Response> {
         }});
 
         // Initialisation
-        getToken();
         loadData();
     </script>
 </body>
@@ -2757,5 +3113,25 @@ mod tests {
         assert!(validate_target_url("ftp://example.com").is_err());
         assert!(validate_target_url("javascript:alert(1)").is_err());
         assert!(validate_target_url("not an url").is_err());
+    }
+
+    #[test]
+    fn test_constant_time_compare() {
+        assert!(constant_time_compare("secret_token_123", "secret_token_123"));
+        assert!(!constant_time_compare("secret_token_123", "secret_token_124"));
+        assert!(!constant_time_compare("short", "longer_secret"));
+        assert!(!constant_time_compare("", "non_empty"));
+        assert!(constant_time_compare("", ""));
+    }
+
+    #[test]
+    fn test_generate_session_id() {
+        let s1 = generate_session_id("salt1");
+        let s2 = generate_session_id("salt1");
+        assert_eq!(s1.len(), 64);
+        assert_eq!(s2.len(), 64);
+        assert!(s1.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(s2.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(s1, s2);
     }
 }
