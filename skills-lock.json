@@ -55,6 +55,12 @@
       "skillPath": "skills/gateway-workers/SKILL.md",
       "computedHash": "02646524e8b92c142519f743848014704eac093b688fc824caa43ee47e9d6f35"
     },
+    "impeccable": {
+      "source": "pbakaus/impeccable",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/impeccable/SKILL.md",
+      "computedHash": "0e56cc00ab154fe34524e218232a21afbd5400a3096a1a3b4b37de75fd6861a5"
+    },
     "k2": {
       "source": "cloudflare/skills",
       "sourceType": "github",
