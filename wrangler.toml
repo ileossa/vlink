@@ -3,10 +3,9 @@ main = "build/worker/shim.mjs"
 compatibility_date = "2026-06-01"
 workers_dev = true
 
-# NOTE: Phase 2 - Décommenter pour configurer un domaine personnalisé Cloudflare
-# routes = [
-#   { pattern = "vlink.example.com", custom_domain = true }
-# ]
+routes = [
+  { pattern = "shrt.vincent-lafosse.fr", custom_domain = true }
+]
 
 [build]
 command = "npm run build"

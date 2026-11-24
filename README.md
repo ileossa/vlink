@@ -2,8 +2,9 @@
 
 Plateforme de redirection haute performance, ultra-sécurisée (OWASP) et respectueuse de la vie privée (RGPD), propulsée par **Rust**, **WebAssembly (Wasm)** et **Cloudflare Workers + D1**.
 
-- **URL de Production** : [`https://vlink.sibrouquahiveu-8785.workers.dev`](https://vlink.sibrouquahiveu-8785.workers.dev)
-- **Tableau de bord Admin** : [`https://vlink.sibrouquahiveu-8785.workers.dev/admin`](https://vlink.sibrouquahiveu-8785.workers.dev/admin)
+- **URL de Production (Domaine Personnalisé)** : [`https://shrt.vincent-lafosse.fr`](https://shrt.vincent-lafosse.fr)
+- **Tableau de bord Admin** : [`https://shrt.vincent-lafosse.fr/admin`](https://shrt.vincent-lafosse.fr/admin)
+- **URL Directe Workers.dev (Repli)** : [`https://vlink.sibrouquahiveu-8785.workers.dev`](https://vlink.sibrouquahiveu-8785.workers.dev)
 
 ---
 
@@ -102,6 +103,8 @@ L'authentification de VLink respecte rigoureusement les bonnes pratiques **OWASP
 
 ## 4. Cartographie des Points d'Accès (Endpoints)
 
+> 📄 **Spécification OpenAPI 3.0** : Le contrat d'API complet prêt pour l'intégration (Swagger UI, Postman, générateurs de SDK) est disponible dans le fichier [`openapi.yaml`](openapi.yaml).
+
 ### 🌐 Redirections Publiques
 
 | Méthode | URL | Description |
@@ -144,7 +147,7 @@ L'authentification de VLink respecte rigoureusement les bonnes pratiques **OWASP
 
 Définissez la variable de base et votre jeton :
 ```bash
-BASE_URL="https://vlink.sibrouquahiveu-8785.workers.dev"
+BASE_URL="https://shrt.vincent-lafosse.fr"
 ADMIN_TOKEN="votre_jeton_secret"
 ```
 

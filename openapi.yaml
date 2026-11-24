@@ -1,0 +1,856 @@
+openapi: 3.0.3
+info:
+  title: VLink API — Raccourcisseur d'URL & Télémétrie Edge
+  version: 1.0.0
+  description: |
+    API REST haute performance pour le service de raccourcissement d'URL **VLink**, propulsée par Rust / WebAssembly sur Cloudflare Workers et Cloudflare D1.
+
+    ### Authentification
+    L'API supporte deux modes d'authentification pour les endpoints protégés :
+    1. **Bearer Token** : En-tête HTTP `Authorization: Bearer <ADMIN_TOKEN>` (recommandé pour les intégrations machine-to-machine / API).
+    2. **Cookie de Session** : Cookie `admin_session=<session_id>` obtenu après un appel réussi à `POST /api/auth/login`.
+
+servers:
+  - url: https://shrt.vincent-lafosse.fr
+    description: Serveur de Production (Domaine Personnalisé Cloudflare Edge)
+  - url: https://vlink.sibrouquahiveu-8785.workers.dev
+    description: Serveur de Repli / Direct Worker URL
+  - url: http://127.0.0.1:8787
+    description: Serveur de Développement Local (Wrangler Dev)
+
+tags:
+  - name: Authentification
+    description: Gestion de l'authentification administrateur et des sessions
+  - name: Liens
+    description: Création, consultation, modification et suppression des liens raccourcis
+  - name: Télémétrie & Statistiques
+    description: Données d'analyse d'audience, détection bots et génération QR Code
+  - name: Paramètres
+    description: Configuration générale du service
+  - name: Redirections Publiques
+    description: Points d'entrée de redirection pour les utilisateurs finaux
+
+paths:
+  # ==========================================
+  # Authentification
+  # ==========================================
+  /api/auth/status:
+    get:
+      tags:
+        - Authentification
+      summary: Statut de l'authentification
+      description: Vérifie si le jeton secret administrateur est configuré sur le serveur et si la requête courante est authentifiée.
+      responses:
+        "200":
+          description: Statut retourné avec succès
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AuthStatusResponse"
+
+  /api/auth/login:
+    post:
+      tags:
+        - Authentification
+      summary: Connexion administrateur
+      description: |
+        Vérifie le jeton secret administrateur et initialise une session sécurisée.
+        Renvoie un en-tête `Set-Cookie: admin_session=...; HttpOnly; SameSite=Strict; Secure`.
+        Protégé par un **Rate-Limiter** (verrouillage temporaire de 15 minutes après 5 échecs).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Connexion réussie, cookie de session émis dans les en-têtes
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+                example: admin_session=4f9b2c8e1a...; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400; Secure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseString"
+        "400":
+          description: Corps de requête JSON invalide
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseError"
+        "401":
+          description: Jeton secret incorrect
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseError"
+        "429":
+          description: Trop de tentatives infructueuses, adresse IP verrouillée temporairement
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseError"
+        "503":
+          description: ADMIN_TOKEN non configuré sur l'instance Worker
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseError"
+
+  /api/auth/logout:
+    post:
+      tags:
+        - Authentification
+      summary: Déconnexion administrateur
+      description: Révoque la session active en base de données et expire le cookie `admin_session`.
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Déconnexion effectuée
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+                example: admin_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Secure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseString"
+
+  # ==========================================
+  # Liens & Slugs
+  # ==========================================
+  /api/slug/generate:
+    get:
+      tags:
+        - Liens
+      summary: Génération d'un slug aléatoire unique
+      description: Génère un identifiant court aléatoire de 8 caractères hexadécimaux garanti sans collision avec les liens existants.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Slug généré avec succès
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          slug:
+                            type: string
+                            example: "3e8a9f02"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /api/links:
+    get:
+      tags:
+        - Liens
+      summary: Liste de tous les liens
+      description: Retourne l'ensemble des liens raccourcis avec les compteurs agrégés de clics (humains, robots et totaux).
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Liste des liens récupérée avec succès
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/LinkSummary"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+    post:
+      tags:
+        - Liens
+      summary: Créer un lien raccourci
+      description: Enregistre un nouveau raccourci d'URL. Si aucune URL cible n'est spécifiée, l'URL cible par défaut globale est automatiquement assignée.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateLinkRequest"
+      responses:
+        "200":
+          description: Lien créé avec succès
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          slug:
+                            type: string
+                            example: "mon-cv-2026"
+                          target_url:
+                            type: string
+                            format: uri
+                            example: "https://www.vincent-lafosse.fr/cv.pdf"
+                          label:
+                            type: string
+                            example: "CV Vincent Lafosse"
+        "400":
+          description: Slug ou URL cible invalide
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "409":
+          description: Conflit — Le slug existe déjà
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseError"
+
+  /api/links/{slug}:
+    get:
+      tags:
+        - Liens
+      summary: Détails d'un lien spécifique
+      description: Récupère les métadonnées et la synthèse des compteurs de clics pour un slug donné.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/slugParam"
+      responses:
+        "200":
+          description: Détails du lien trouvés
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/LinkSummary"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+    put:
+      tags:
+        - Liens
+      summary: Modifier un lien (Remplacement complet / partiel)
+      description: Met à jour l'URL cible (`target_url`) et/ou le libellé (`label`) d'un slug existant.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/slugParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateLinkRequest"
+      responses:
+        "200":
+          description: Lien mis à jour avec succès
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          slug:
+                            type: string
+                          target_url:
+                            type: string
+                            format: uri
+                          label:
+                            type: string
+        "400":
+          description: Données de mise à jour ou URL cible invalides
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+    patch:
+      tags:
+        - Liens
+      summary: Modifier un lien (Mise à jour partielle)
+      description: Alias identique à `PUT /api/links/{slug}`.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/slugParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateLinkRequest"
+      responses:
+        "200":
+          description: Lien mis à jour avec succès
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          slug:
+                            type: string
+                          target_url:
+                            type: string
+                            format: uri
+                          label:
+                            type: string
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+    delete:
+      tags:
+        - Liens
+      summary: Supprimer un lien
+      description: Supprime définitivement un lien ainsi que l'ensemble de ses enregistrements télémétriques associés dans la base Cloudflare D1.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/slugParam"
+      responses:
+        "200":
+          description: Lien et historique supprimés
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          deleted:
+                            type: string
+                            example: "mon-cv-2026"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  # ==========================================
+  # Télémétrie & Médias
+  # ==========================================
+  /api/stats/{slug}:
+    get:
+      tags:
+        - Télémétrie & Statistiques
+      summary: Historique télémétrique des clics
+      description: Retourne jusqu'aux 250 clics les plus récents enregistrés pour ce lien (pays, ville, ASN, méthode, User-Agent, referer, indicateur bot, etc.).
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/slugParam"
+      responses:
+        "200":
+          description: Historique des clics récupéré
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/ClickRecord"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /api/qr/{slug}:
+    get:
+      tags:
+        - Télémétrie & Médias
+      summary: Génération du QR Code vectoriel en SVG
+      description: Génère et renvoie à la volée le QR Code vectoriel au format SVG natif pointant vers l'URL de redirection du slug.
+      parameters:
+        - $ref: "#/components/parameters/slugParam"
+      responses:
+        "200":
+          description: Fichier image SVG vectoriel
+          content:
+            image/svg+xml:
+              schema:
+                type: string
+                example: "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ...\">...</svg>"
+        "400":
+          description: Paramètre slug manquant
+
+  # ==========================================
+  # Paramètres Globaux
+  # ==========================================
+  /api/settings:
+    get:
+      tags:
+        - Paramètres
+      summary: Récupérer la configuration générale
+      description: Récupère les paramètres actifs, notamment l'URL cible de redirection par défaut.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Configuration retournée avec succès
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AppSettings"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+    put:
+      tags:
+        - Paramètres
+      summary: Mettre à jour l'URL cible par défaut
+      description: Modifie à chaud l'URL cible globale vers laquelle sont redirigées les requêtes à la racine `/` ou les slugs non trouvés.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSettingsRequest"
+      responses:
+        "200":
+          description: URL par défaut mise à jour
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiResponse"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AppSettings"
+        "400":
+          description: Format JSON ou format d'URL invalide
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseError"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  # ==========================================
+  # Redirections Publiques
+  # ==========================================
+  /{slug}:
+    get:
+      tags:
+        - Redirections Publiques
+      summary: Redirection de lien court
+      description: |
+        Redirige le client via un code HTTP 302 vers l'URL cible (`target_url`) associée au slug, tout en enregistrant de manière asynchrone et non-bloquante les métriques de télémétrie dans Cloudflare D1.
+        Si le slug est introuvable, redirige vers l'URL par défaut configurée.
+      parameters:
+        - $ref: "#/components/parameters/slugParam"
+      responses:
+        "302":
+          description: Redirection HTTP temporaire vers la destination
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+                example: "https://www.vincent-lafosse.fr/cv.pdf"
+    head:
+      tags:
+        - Redirections Publiques
+      summary: Vérification de lien court (HEAD)
+      description: Identique à `GET /{slug}`, qualifié automatiquement comme scan/bot dans la télémétrie.
+      parameters:
+        - $ref: "#/components/parameters/slugParam"
+      responses:
+        "302":
+          description: En-têtes de redirection
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+
+  /:
+    get:
+      tags:
+        - Redirections Publiques
+      summary: Redirection racine
+      description: Redirige (HTTP 302) vers l'URL cible par défaut active persistée dans D1.
+      responses:
+        "302":
+          description: Redirection HTTP vers l'URL par défaut
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+                example: "https://www.vincent-lafosse.fr/"
+    head:
+      tags:
+        - Redirections Publiques
+      summary: Vérification racine (HEAD)
+      responses:
+        "302":
+          description: En-têtes de redirection
+
+# ==========================================
+# Composants Réutilisables
+# ==========================================
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Token
+      description: |
+        Authentification directe par en-tête HTTP `Authorization: Bearer <ADMIN_TOKEN>`.
+        Le token correspond au secret configuré dans le Worker (`ADMIN_TOKEN`).
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: admin_session
+      description: |
+        Cookie de session HttpOnly retourné suite à une authentification réussie via `/api/auth/login`.
+
+  parameters:
+    slugParam:
+      name: slug
+      in: path
+      required: true
+      description: Identifiant unique du lien court (2 à 64 caractères alphanumériques, tirets et underscores)
+      schema:
+        type: string
+        example: "mon-cv-2026"
+
+  schemas:
+    ApiResponse:
+      type: object
+      required:
+        - success
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          description: Contenu de la réponse si succès
+        error:
+          type: string
+          nullable: true
+          example: null
+
+    ApiResponseString:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: string
+              example: "Opération réussie."
+
+    ApiResponseError:
+      type: object
+      required:
+        - success
+        - error
+      properties:
+        success:
+          type: boolean
+          example: false
+        data:
+          nullable: true
+          example: null
+        error:
+          type: string
+          example: "Message explicatif de l'erreur survenue"
+
+    LoginRequest:
+      type: object
+      required:
+        - token
+      properties:
+        token:
+          type: string
+          description: Mot de passe / Jeton secret administrateur
+          example: "votre_jeton_secret"
+
+    AuthStatusResponse:
+      type: object
+      required:
+        - configured
+        - authenticated
+      properties:
+        configured:
+          type: boolean
+          description: Indique si ADMIN_TOKEN a été configuré dans l'environnement du Worker
+          example: true
+        authenticated:
+          type: boolean
+          description: Indique si la session ou le token de la requête courante est valide
+          example: true
+
+    AppSettings:
+      type: object
+      required:
+        - default_target_url
+      properties:
+        default_target_url:
+          type: string
+          format: uri
+          description: URL vers laquelle sont redirigées les requêtes à la racine `/` ou les liens non trouvés
+          example: "https://www.vincent-lafosse.fr/"
+
+    UpdateSettingsRequest:
+      type: object
+      required:
+        - default_target_url
+      properties:
+        default_target_url:
+          type: string
+          format: uri
+          description: Nouvelle URL de redirection par défaut (doit être une URL HTTP/HTTPS absolue valide)
+          example: "https://www.vincent-lafosse.fr/"
+
+    CreateLinkRequest:
+      type: object
+      required:
+        - slug
+      properties:
+        slug:
+          type: string
+          description: Identifiant unique du lien raccourci (2 à 64 caractères `[a-zA-Z0-9_-]`)
+          example: "mon-cv-2026"
+        target_url:
+          type: string
+          format: uri
+          description: URL de destination finale. Si absente, l'URL par défaut globale est utilisée.
+          example: "https://www.vincent-lafosse.fr/cv.pdf"
+        label:
+          type: string
+          description: Description ou étiquette du lien
+          example: "CV Vincent Lafosse 2026"
+
+    UpdateLinkRequest:
+      type: object
+      properties:
+        target_url:
+          type: string
+          format: uri
+          description: Nouvelle URL de destination
+          example: "https://www.vincent-lafosse.fr/cv-v2.pdf"
+        label:
+          type: string
+          description: Nouveau libellé ou étiquette
+          example: "CV Vincent Lafosse (Version révisée)"
+
+    LinkSummary:
+      type: object
+      required:
+        - slug
+        - target_url
+        - label
+        - created_at
+        - human_clicks
+        - bot_clicks
+        - total_clicks
+      properties:
+        slug:
+          type: string
+          example: "mon-cv-2026"
+        target_url:
+          type: string
+          format: uri
+          example: "https://www.vincent-lafosse.fr/cv.pdf"
+        label:
+          type: string
+          example: "CV Vincent Lafosse 2026"
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-11-03T02:00:00Z"
+        human_clicks:
+          type: integer
+          description: Nombre de consultations qualifiées comme humaines
+          example: 42
+        bot_clicks:
+          type: integer
+          description: Nombre de consultations identifiées comme bots, crawlers ou scanners
+          example: 18
+        total_clicks:
+          type: integer
+          description: Nombre total cumulé d'accès
+          example: 60
+
+    ClickRecord:
+      type: object
+      required:
+        - id
+        - slug
+        - clicked_at
+        - ip_address
+        - ip_hash
+        - country
+        - city
+        - region
+        - latitude
+        - longitude
+        - asn
+        - tls_version
+        - user_agent
+        - referer
+        - http_method
+        - is_bot
+      properties:
+        id:
+          type: integer
+          example: 1042
+        slug:
+          type: string
+          example: "mon-cv-2026"
+        clicked_at:
+          type: string
+          format: date-time
+          example: "2026-11-03T14:32:10Z"
+        ip_address:
+          type: string
+          description: Adresse IP masquée/anonymisée selon la configuration RGPD
+          example: "xxx.xxx.xxx.xxx"
+        ip_hash:
+          type: string
+          description: Empreinte SHA-256 salée permettant le décompte de visiteurs uniques
+          example: "a3f5c719d2e..."
+        country:
+          type: string
+          description: Code pays ISO 3166-1 alpha-2 fourni par Cloudflare Edge
+          example: "FR"
+        city:
+          type: string
+          example: "Paris"
+        region:
+          type: string
+          example: "Île-de-France"
+        latitude:
+          type: string
+          example: "48.8566"
+        longitude:
+          type: string
+          example: "2.3522"
+        asn:
+          type: integer
+          description: Numéro de système autonome (fournisseur d'accès / hébergeur)
+          example: 12322
+        tls_version:
+          type: string
+          example: "TLSv1.3"
+        user_agent:
+          type: string
+          example: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ..."
+        referer:
+          type: string
+          example: "https://www.linkedin.com/"
+        http_method:
+          type: string
+          example: "GET"
+        is_bot:
+          type: integer
+          enum: [0, 1]
+          description: "0 = Visiteur humain probable, 1 = Bot, scanner de prévisualisation ou crawler détecté"
+          example: 0
+
+  responses:
+    UnauthorizedError:
+      description: Non autorisé — En-tête Bearer manquant ou invalide, ou session expirée
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiResponseError"
+          example:
+            success: false
+            data: null
+            error: "Non autorisé. Jeton ADMIN_TOKEN invalide ou session expirée."
+
+    NotFoundError:
+      description: Ressource ou lien introuvable pour le slug spécifié
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiResponseError"
+          example:
+            success: false
+            data: null
+            error: "Lien introuvable pour le slug 'exemple'"
+
+    BadRequestError:
+      description: Requête ou paramètres invalides
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiResponseError"
+          example:
+            success: false
+            data: null
+            error: "Format JSON invalide ou URL incorrecte"
