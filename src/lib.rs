@@ -78,6 +78,7 @@ pub struct LoginRequest {
 #[derive(Debug, Serialize)]
 pub struct AuthStatusResponse {
     pub configured: bool,
+    pub api_token_configured: bool,
     pub authenticated: bool,
 }
 
@@ -97,12 +98,36 @@ pub struct ApiResponse<T> {
     pub error: Option<String>,
 }
 
+pub fn normalize_secret_token(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let unquoted = if (trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2)
+        || (trimmed.starts_with('\'') && trimmed.ends_with('\'') && trimmed.len() >= 2)
+    {
+        trimmed[1..trimmed.len() - 1].trim()
+    } else {
+        trimmed
+    };
+    if unquoted.is_empty() {
+        None
+    } else {
+        Some(unquoted.to_string())
+    }
+}
+
 pub fn get_admin_token(env: &Env) -> Option<String> {
     env.secret("ADMIN_TOKEN")
         .map(|s| s.to_string())
         .or_else(|_| env.var("ADMIN_TOKEN").map(|v| v.to_string()))
         .ok()
-        .filter(|t| !t.trim().is_empty())
+        .and_then(|t| normalize_secret_token(&t))
+}
+
+pub fn get_api_token(env: &Env) -> Option<String> {
+    env.secret("API_TOKEN")
+        .map(|s| s.to_string())
+        .or_else(|_| env.var("API_TOKEN").map(|v| v.to_string()))
+        .ok()
+        .and_then(|t| normalize_secret_token(&t))
 }
 
 pub fn constant_time_compare(a: &str, b: &str) -> bool {
@@ -167,8 +192,13 @@ pub async fn record_login_failure(ip_hash: &str, db: &D1Database) -> Result<bool
     let stmt = db.prepare(sql);
     stmt.bind(&[ip_hash.into()])?.run().await?;
 
-    let check_stmt = db.prepare("SELECT attempts >= 5 as is_locked FROM login_attempts WHERE ip_hash = ?");
-    if let Ok(Some(res)) = check_stmt.bind(&[ip_hash.into()])?.first::<i64>(Some("is_locked")).await {
+    let check_stmt =
+        db.prepare("SELECT attempts >= 5 as is_locked FROM login_attempts WHERE ip_hash = ?");
+    if let Ok(Some(res)) = check_stmt
+        .bind(&[ip_hash.into()])?
+        .first::<i64>(Some("is_locked"))
+        .await
+    {
         return Ok(res == 1);
     }
     Ok(false)
@@ -190,7 +220,11 @@ pub async fn create_session(session_id: &str, db: &D1Database) -> Result<()> {
 pub async fn validate_session(session_id: &str, db: &D1Database) -> Result<bool> {
     let sql = "SELECT COUNT(*) as cnt FROM sessions WHERE session_id = ? AND expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now')";
     let stmt = db.prepare(sql);
-    let count = stmt.bind(&[session_id.into()])?.first::<i64>(Some("cnt")).await?.unwrap_or(0);
+    let count = stmt
+        .bind(&[session_id.into()])?
+        .first::<i64>(Some("cnt"))
+        .await?
+        .unwrap_or(0);
     Ok(count > 0)
 }
 
@@ -200,16 +234,18 @@ pub async fn delete_session(session_id: &str, db: &D1Database) -> Result<()> {
     Ok(())
 }
 
-async fn check_auth(req: &Request, env: &Env) -> bool {
+async fn check_admin_auth(req: &Request, env: &Env) -> bool {
     let admin_token = match get_admin_token(env) {
         Some(t) => t,
         None => return false,
     };
 
     if let Ok(Some(auth_val)) = req.headers().get("Authorization") {
-        if let Some(token) = auth_val.strip_prefix("Bearer ") {
-            if constant_time_compare(token.trim(), &admin_token) {
-                return true;
+        if let Some(raw_token) = auth_val.strip_prefix("Bearer ") {
+            if let Some(candidate) = normalize_secret_token(raw_token) {
+                if constant_time_compare(&candidate, &admin_token) {
+                    return true;
+                }
             }
         }
     }
@@ -222,6 +258,52 @@ async fn check_auth(req: &Request, env: &Env) -> bool {
                     if let Ok(db) = env.d1("DB") {
                         if let Ok(true) = validate_session(v, &db).await {
                             return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    false
+}
+
+async fn check_auth(req: &Request, env: &Env) -> bool {
+    let admin_token = get_admin_token(env);
+    let api_token = get_api_token(env);
+
+    if admin_token.is_none() && api_token.is_none() {
+        return false;
+    }
+
+    if let Ok(Some(auth_val)) = req.headers().get("Authorization") {
+        if let Some(raw_token) = auth_val.strip_prefix("Bearer ") {
+            if let Some(candidate) = normalize_secret_token(raw_token) {
+                let matches_api = api_token
+                    .as_deref()
+                    .map(|t| constant_time_compare(&candidate, t))
+                    .unwrap_or(false);
+                let matches_admin = admin_token
+                    .as_deref()
+                    .map(|t| constant_time_compare(&candidate, t))
+                    .unwrap_or(false);
+                if matches_api || matches_admin {
+                    return true;
+                }
+            }
+        }
+    }
+
+    if admin_token.is_some() {
+        if let Ok(Some(cookie_val)) = req.headers().get("Cookie") {
+            for cookie in cookie_val.split(';') {
+                let mut parts = cookie.trim().splitn(2, '=');
+                if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
+                    if k == "admin_session" && !v.is_empty() {
+                        if let Ok(db) = env.d1("DB") {
+                            if let Ok(true) = validate_session(v, &db).await {
+                                return true;
+                            }
                         }
                     }
                 }
@@ -412,7 +494,7 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
         })
         .get_async("/admin", |req, ctx| async move {
             let is_configured = get_admin_token(&ctx.env).is_some();
-            if !check_auth(&req, &ctx.env).await {
+            if !check_admin_auth(&req, &ctx.env).await {
                 return serve_admin_login_page(is_configured);
             }
             let origin = req.url()?.origin().ascii_serialization();
@@ -430,11 +512,20 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
 
             let admin_token = match get_admin_token(&ctx.env) {
                 Some(t) => t,
-                None => return Ok(Response::from_json(&ApiResponse::<()> {
-                    success: false,
-                    data: None,
-                    error: Some("La variable secrète ADMIN_TOKEN n'est pas encore configurée sur Cloudflare Workers.".into()),
-                })?.with_status(503)),
+                None => {
+                    console_error!(
+                        "{}",
+                        serde_json::json!({
+                            "event": "auth_login_unconfigured",
+                            "status": 503
+                        })
+                    );
+                    return Ok(Response::from_json(&ApiResponse::<()> {
+                        success: false,
+                        data: None,
+                        error: Some("La variable secrète ADMIN_TOKEN n'est pas encore configurée sur Cloudflare Workers.".into()),
+                    })?.with_status(503));
+                }
             };
 
             let client_ip = req.headers().get("CF-Connecting-IP")
@@ -445,6 +536,14 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
             let db = ctx.env.d1("DB")?;
 
             if let Ok(Some(locked_until)) = check_login_rate_limit(&ip_hash, &db).await {
+                console_log!(
+                    "{}",
+                    serde_json::json!({
+                        "event": "auth_login_rate_limited",
+                        "ip_hash": ip_hash,
+                        "locked_until": locked_until
+                    })
+                );
                 return Ok(Response::from_json(&ApiResponse::<()> {
                     success: false,
                     data: None,
@@ -452,10 +551,40 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
                 })?.with_status(429));
             }
 
-            if constant_time_compare(payload.token.trim(), &admin_token) {
-                let _ = reset_login_attempts(&ip_hash, &db).await;
+            let candidate_token = normalize_secret_token(&payload.token).unwrap_or_default();
+            if !candidate_token.is_empty() && constant_time_compare(&candidate_token, &admin_token) {
+                if let Err(e) = reset_login_attempts(&ip_hash, &db).await {
+                    console_error!(
+                        "{}",
+                        serde_json::json!({
+                            "event": "auth_reset_attempts_error",
+                            "error": e.to_string()
+                        })
+                    );
+                }
                 let session_id = generate_session_id(DEFAULT_SALT);
-                let _ = create_session(&session_id, &db).await;
+                if let Err(e) = create_session(&session_id, &db).await {
+                    console_error!(
+                        "{}",
+                        serde_json::json!({
+                            "event": "auth_session_create_failed",
+                            "error": e.to_string()
+                        })
+                    );
+                    return Ok(Response::from_json(&ApiResponse::<()> {
+                        success: false,
+                        data: None,
+                        error: Some("Erreur lors de la création de la session (vérifiez que les migrations D1 sont bien appliquées).".into()),
+                    })?.with_status(500));
+                }
+
+                console_log!(
+                    "{}",
+                    serde_json::json!({
+                        "event": "auth_login_success",
+                        "ip_hash": ip_hash
+                    })
+                );
 
                 let headers = Headers::new();
                 headers.set("Content-Type", "application/json; charset=utf-8")?;
@@ -475,6 +604,15 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
             } else {
                 let is_locked = record_login_failure(&ip_hash, &db).await.unwrap_or(false);
                 let status = if is_locked { 429 } else { 401 };
+                console_log!(
+                    "{}",
+                    serde_json::json!({
+                        "event": "auth_login_failed",
+                        "ip_hash": ip_hash,
+                        "locked": is_locked,
+                        "status": status
+                    })
+                );
                 let error_msg = if is_locked {
                     "Mot de passe incorrect. 5 tentatives échouées : votre accès est temporairement verrouillé pendant 15 minutes."
                 } else {
@@ -517,10 +655,15 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
         })
         .get_async("/api/auth/status", |req, ctx| async move {
             let configured = get_admin_token(&ctx.env).is_some();
+            let api_token_configured = get_api_token(&ctx.env).is_some();
             let authenticated = check_auth(&req, &ctx.env).await;
             Response::from_json(&ApiResponse {
                 success: true,
-                data: Some(AuthStatusResponse { configured, authenticated }),
+                data: Some(AuthStatusResponse {
+                    configured,
+                    api_token_configured,
+                    authenticated,
+                }),
                 error: None,
             })
         })
@@ -849,7 +992,7 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
         })
         .get_async("/admin/details/:slug", |req, ctx| async move {
             let is_configured = get_admin_token(&ctx.env).is_some();
-            if !check_auth(&req, &ctx.env).await {
+            if !check_admin_auth(&req, &ctx.env).await {
                 return serve_admin_login_page(is_configured);
             }
             let slug = match ctx.param("slug") {
@@ -1056,7 +1199,9 @@ async fn handle_get_link(req: Request, ctx: RouteContext<Context>) -> Result<Res
         return Ok(Response::from_json(&ApiResponse::<()> {
             success: false,
             data: None,
-            error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou session expirée.".into()),
+            error: Some(
+                "Non autorisé. Jeton API_TOKEN / ADMIN_TOKEN invalide ou session expirée.".into(),
+            ),
         })?
         .with_status(401));
     }
@@ -1104,7 +1249,9 @@ async fn handle_update_link(mut req: Request, ctx: RouteContext<Context>) -> Res
         return Ok(Response::from_json(&ApiResponse::<()> {
             success: false,
             data: None,
-            error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou session expirée.".into()),
+            error: Some(
+                "Non autorisé. Jeton API_TOKEN / ADMIN_TOKEN invalide ou session expirée.".into(),
+            ),
         })?
         .with_status(401));
     }
@@ -1201,7 +1348,9 @@ async fn handle_delete_link(req: Request, ctx: RouteContext<Context>) -> Result<
         return Ok(Response::from_json(&ApiResponse::<()> {
             success: false,
             data: None,
-            error: Some("Non autorisé. Jeton ADMIN_TOKEN invalide ou session expirée.".into()),
+            error: Some(
+                "Non autorisé. Jeton API_TOKEN / ADMIN_TOKEN invalide ou session expirée.".into(),
+            ),
         })?
         .with_status(401));
     }
@@ -1272,9 +1421,11 @@ fn serve_admin_login_page(is_configured: bool) -> Result<Response> {
         <div class="alert warning" role="alert">
             <div class="alert-title">⚠️ Configuration Requise</div>
             <p>La variable secrète <code>ADMIN_TOKEN</code> n'est pas encore configurée sur votre Cloudflare Worker.</p>
-            <p style="margin-top: 0.75rem;">Pour configurer votre jeton d'accès sécurisé sans redéployer, exécutez dans votre terminal :</p>
+            <p style="margin-top: 0.75rem;"><strong>En production (Cloudflare) :</strong></p>
             <pre class="terminal-cmd">npx wrangler secret put ADMIN_TOKEN</pre>
-            <p style="margin-top: 0.75rem; font-size: 0.85rem; color: var(--muted);">Une fois le secret enregistré chez Cloudflare, rechargez cette page pour vous connecter.</p>
+            <p style="margin-top: 0.75rem;"><strong>En local (<code>wrangler dev</code>) :</strong> créez un fichier <code>.dev.vars</code> à la racine :</p>
+            <pre class="terminal-cmd">ADMIN_TOKEN=votre-token-local</pre>
+            <p style="margin-top: 0.75rem; font-size: 0.85rem; color: var(--muted);">Une fois configuré (redémarrez <code>npm run dev</code> en local), rechargez cette page pour vous connecter.</p>
         </div>
         <button type="button" class="btn" onclick="window.location.reload()" style="margin-top: 0.5rem;">🔄 Recharger la page</button>
         "#
@@ -1335,7 +1486,8 @@ fn serve_admin_login_page(is_configured: bool) -> Result<Response> {
         ""
     };
 
-    let html = format!(r#"<!DOCTYPE html>
+    let html = format!(
+        r#"<!DOCTYPE html>
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
@@ -1492,7 +1644,10 @@ fn serve_admin_login_page(is_configured: bool) -> Result<Response> {
         {script}
     </script>
 </body>
-</html>"#, content = content, script = script);
+</html>"#,
+        content = content,
+        script = script
+    );
 
     let headers = Headers::new();
     headers.set("Content-Type", "text/html; charset=utf-8")?;
@@ -3116,9 +3271,47 @@ mod tests {
     }
 
     #[test]
+    fn test_normalize_secret_token() {
+        assert_eq!(
+            normalize_secret_token("mon-token-secret"),
+            Some("mon-token-secret".to_string())
+        );
+        assert_eq!(
+            normalize_secret_token("  mon-token-secret\r\n"),
+            Some("mon-token-secret".to_string())
+        );
+        assert_eq!(
+            normalize_secret_token("\"mon-token-secret\""),
+            Some("mon-token-secret".to_string())
+        );
+        assert_eq!(
+            normalize_secret_token("  \"  mon-token-secret  \"\n"),
+            Some("mon-token-secret".to_string())
+        );
+        assert_eq!(
+            normalize_secret_token("'mon-token-secret'"),
+            Some("mon-token-secret".to_string())
+        );
+        assert_eq!(
+            normalize_secret_token("unmatched\"quote"),
+            Some("unmatched\"quote".to_string())
+        );
+        assert_eq!(normalize_secret_token(""), None);
+        assert_eq!(normalize_secret_token("   \r\n  "), None);
+        assert_eq!(normalize_secret_token("\"\""), None);
+        assert_eq!(normalize_secret_token("''"), None);
+    }
+
+    #[test]
     fn test_constant_time_compare() {
-        assert!(constant_time_compare("secret_token_123", "secret_token_123"));
-        assert!(!constant_time_compare("secret_token_123", "secret_token_124"));
+        assert!(constant_time_compare(
+            "secret_token_123",
+            "secret_token_123"
+        ));
+        assert!(!constant_time_compare(
+            "secret_token_123",
+            "secret_token_124"
+        ));
         assert!(!constant_time_compare("short", "longer_secret"));
         assert!(!constant_time_compare("", "non_empty"));
         assert!(constant_time_compare("", ""));

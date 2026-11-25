@@ -7,8 +7,8 @@ info:
 
     ### Authentification
     L'API supporte deux modes d'authentification pour les endpoints protégés :
-    1. **Bearer Token** : En-tête HTTP `Authorization: Bearer <ADMIN_TOKEN>` (recommandé pour les intégrations machine-to-machine / API).
-    2. **Cookie de Session** : Cookie `admin_session=<session_id>` obtenu après un appel réussi à `POST /api/auth/login`.
+    1. **Bearer Token** : En-tête HTTP `Authorization: Bearer <API_TOKEN>` (recommandé pour les intégrations machine-to-machine / API ; `ADMIN_TOKEN` est également accepté).
+    2. **Cookie de Session** : Cookie `admin_session=<session_id>` obtenu après un appel réussi à `POST /api/auth/login` avec `ADMIN_TOKEN`.
 
 servers:
   - url: https://shrt.vincent-lafosse.fr
@@ -568,8 +568,8 @@ components:
       scheme: bearer
       bearerFormat: Token
       description: |
-        Authentification directe par en-tête HTTP `Authorization: Bearer <ADMIN_TOKEN>`.
-        Le token correspond au secret configuré dans le Worker (`ADMIN_TOKEN`).
+        Authentification directe par en-tête HTTP `Authorization: Bearer <API_TOKEN>`.
+        Accepte le secret dédié `API_TOKEN` (recommandé pour les clients API) ou `ADMIN_TOKEN`.
     cookieAuth:
       type: apiKey
       in: cookie
@@ -642,11 +642,16 @@ components:
       type: object
       required:
         - configured
+        - api_token_configured
         - authenticated
       properties:
         configured:
           type: boolean
           description: Indique si ADMIN_TOKEN a été configuré dans l'environnement du Worker
+          example: true
+        api_token_configured:
+          type: boolean
+          description: Indique si API_TOKEN a été configuré dans l'environnement du Worker
           example: true
         authenticated:
           type: boolean

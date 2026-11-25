@@ -1,0 +1,5 @@
+# Copiez ce fichier vers `.dev.vars` pour vos tests locaux (`npm run dev`).
+# Le fichier `.dev.vars` est ignoré par Git (.gitignore).
+ADMIN_TOKEN=dev-admin-token-change-me
+API_TOKEN=dev-api-token-change-me
+IP_HASH_SALT=dev-salt-change-me

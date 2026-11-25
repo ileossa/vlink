@@ -260,10 +260,11 @@ $env:CI = "true"; npx wrangler d1 migrations apply shrt-analytics-db --remote
 CI=true npx wrangler d1 migrations apply shrt-analytics-db --remote
 ```
 
-### Étape 3 : Définir le secret d'administration (`ADMIN_TOKEN`)
-Définissez votre jeton ou mot de passe sécurisé (il sera demandé de manière masquée dans le terminal) :
+### Étape 3 : Définir les secrets (`ADMIN_TOKEN` et `API_TOKEN`)
+Définissez votre jeton maître d'administration (pour le portail `/admin`) et votre jeton dédié API (`Authorization: Bearer`) :
 ```bash
 npx wrangler secret put ADMIN_TOKEN
+npx wrangler secret put API_TOKEN
 ```
 *(Optionnel)* Vous pouvez également personnaliser le sel de hachage des adresses IP :
 ```bash
@@ -323,8 +324,9 @@ npx wrangler dev --port 8787
 
 | Variable | Type | Description | Emplacement |
 | :--- | :--- | :--- | :--- |
-| `ADMIN_TOKEN` | **Secret** | Jeton secret maître d'administration. Obligatoire pour accéder à `/admin` et aux APIs. | Cloudflare Secrets (`wrangler secret put`) |
-| `IP_HASH_SALT` | **Secret** | Sel de salage cryptographique SHA-256 pour la pseudonymisation des adresses IP. | Cloudflare Secrets (`wrangler secret put`) |
+| `ADMIN_TOKEN` | **Secret** | Jeton secret maître d'administration. Obligatoire pour ouvrir une session sur `/admin` (et accepté sur l'API). | Cloudflare Secrets (`wrangler secret put`) / `.dev.vars` |
+| `API_TOKEN` | **Secret** | Jeton secret dédié aux appels API machine-to-machine (`Authorization: Bearer <API_TOKEN>`), sans accès au portail Web `/admin`. | Cloudflare Secrets (`wrangler secret put`) / `.dev.vars` |
+| `IP_HASH_SALT` | **Secret** | Sel de salage cryptographique SHA-256 pour la pseudonymisation des adresses IP. | Cloudflare Secrets (`wrangler secret put`) / `.dev.vars` |
 | `ANONYMIZE_RAW_IP` | **Variable** | Si `"true"`, enregistre `"anonymized"` dans le champ brut d'IP pour stricte conformité. | `wrangler.toml` (vars) |
 
 ---

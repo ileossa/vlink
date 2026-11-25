@@ -18,6 +18,24 @@ migrations_dir = "migrations"
 
 [vars]
 ANONYMIZE_RAW_IP = "false"
+# Secrets à définir via `npx wrangler secret put <NOM>` en prod (ou dans `.dev.vars` en local) :
+# - ADMIN_TOKEN : Jeton secret d'accès au portail /admin (session cookie) et à l'API
+# - API_TOKEN   : Jeton secret dédié aux appels API machine-to-machine (Authorization: Bearer)
+# - IP_HASH_SALT: Sel cryptographique SHA-256 pour le hachage des adresses IP
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+persist = true
 
 [triggers]
 crons = ["0 3 1 * *"]
